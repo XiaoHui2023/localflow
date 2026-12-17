@@ -127,6 +127,11 @@ def main() -> None:
             for key, value in os.environ.items()
             if key not in {"PYTHONPATH", "PYTHONHOME", "LOCALFLOW_WEB_DIST"}
         }
+        # Exercise login resolution with a disposable account environment.
+        # Runner dotfiles are not part of the release fixture.
+        smoke_home = isolated / "home"
+        smoke_home.mkdir()
+        clean_env.update(HOME=str(smoke_home), SHELL="/bin/bash")
         probe = subprocess.run(
             command,
             cwd=isolated,
@@ -232,7 +237,13 @@ def main() -> None:
                 _, value = request(opener, endpoint + f"/api/v1/tasks/{task_id}")
                 task = json.loads(value)
                 if task["state"] in {"failed", "cancelled", "lost"}:
-                    raise RuntimeError(f"frozen smoke task ended as {task['state']}")
+                    log = state_root / "logs" / task_id / "output.log"
+                    tail = ""
+                    if log.is_file():
+                        with log.open("rb") as output:
+                            output.seek(max(0, log.stat().st_size - 4096))
+                            tail = output.read().decode(errors="replace")
+                    raise RuntimeError(f"frozen smoke task ended as {task['state']}: {tail}")
                 return task if task["state"] == "succeeded" else None
 
             completed_task = wait_for(completed, 30, "frozen smoke task did not succeed")

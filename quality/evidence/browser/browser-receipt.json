@@ -1,8 +1,8 @@
 {
-  "completed_at": "2026-12-17T09:59:42.678Z",
+  "completed_at": "2026-12-17T10:40:46.168Z",
   "browser": "Microsoft Edge",
   "browser_version": "159.0.4402.55",
-  "base_url": "http://192.168.1.118:45907",
+  "base_url": "http://192.168.1.118:46016",
   "result": "passed",
   "source_files": {
     "frontend/index.html": "a6a84d305fed5896d32ad37d64a7b0260ddf6176c01aa9461cb13217f99e1e64",
@@ -24,7 +24,7 @@
     "frontend/src/round7.css": "acb532a0502fcc0f94776fdcf9d79a79be0ee45a8ba26ebc35463a1237eb9759",
     "frontend/src/case-picker.css": "b45bffa1c903b3c4215fcbe1e45daef3f3bbd01d93e3b49792c442276f86b20f",
     "frontend/src/run-inspection.css": "35d4fb5bcb16fa5f2a813b231f4a7b2e8e0511a2747607366b1cdd36322a899d",
-    "frontend/e2e/ui-quality.js": "9fb936a610ec0e1bdbb9ab083df76394f9e9ac3abf12636f727fe4e9bdb371f3",
+    "frontend/e2e/ui-quality.js": "c48387b3bd39695fbc43c0e9c8f31c7fd3e33c3714d388dcc86e8616b544a927",
     "frontend/e2e/localflow.spec.js": "b5c27b0c2a494a6cdda7914bb2aa6a88b3a929185e9255b24d07e7a8c31806c0",
     "frontend/e2e/compatibility.spec.js": "9c233aaec7c6d24e540658ced5a5de8add0871ec6cce87bf3f79a0560226987f",
     "frontend/e2e/shutdown-live.spec.js": "cca33f197e1e1fc2e95f7733362374772b9f867002e86299f4347df7faa1e43d",
@@ -40,18 +40,18 @@
     "tests_target/test_browser_shutdown.py": "5bb0199b9d3065fbe1c828d6592bdef0a5904ab6c20719285bba92ee10289a9a"
   },
   "screenshots": {
-    "admin-common-configurations-light.png": "c4ae312c66a10f300592b28d74f2206e14e3f57621a5eb449150b7d028d6aa42",
-    "admin-config-explorer-dark.png": "f3e7626a71cd865edcbb9fb1746ab1f03bae7e985fb42d941a4757b1e8773958",
-    "admin-empty-light.png": "eeaa25572b89cd38db54b2621644dc2b93c20e7eaca2d64ac15ed6189c2f61e2",
-    "admin-mobile-390.png": "7f19a1e0d53ec0f8de75802a75173f0562beed65ca4a73057854d032a4efcd94",
-    "admin-run-command-compact-light.png": "750c8c43c8bc6c8ab7cf206fc018ea21549f5ec82193c814bfc7da27f096c2e0",
-    "admin-run-verification-dark.png": "fac8350e70112c3384049b91756765cc9f3d706bc603d26da8c0228477fddfc7",
-    "admin-run-verification-empty-dark.png": "397edbeb290b6ee6994cebc51be5708445c8d71ac861808065e889ae67e0ac5a",
-    "admin-run-verification-scope-dark.png": "ed5adf8343141ff12c8f167fa0979260e503574d6f0794152d7ed8ecd9880f65",
-    "admin-settings-compact-light.png": "e19d8219b919278b74f1c666c4412348abd837d1d7292552940e0313acd1a9f0",
-    "admin-shutdown-confirmation.png": "2d242eac07b640579a8f87c3c0d42b193b055a45b3560273d0af08c55dc5ef18",
-    "admin-task-inline-dark.png": "15d51e4301f28450c824a7446d524f07cb6ba8cd39303ff6e584e60ed6d3ed4c",
-    "admin-terminal-dark.png": "8b46ef9ed0af53d062313a99c1de8c2fd6b159496cfcd7cceb96abbb89026e11",
+    "admin-common-configurations-light.png": "8914a07048ac83fe840e062f5951d9886b1f67a92ca6a789b438472d3fbe1780",
+    "admin-config-explorer-dark.png": "590f081e66d65f8fc002aae1354800a0cb993d0e3bf148024b11dbeb80a2ef8f",
+    "admin-empty-light.png": "9165f005c899a3cbcce1e33f8c823f8b4c3661e591b3676df3554da9466e609c",
+    "admin-mobile-390.png": "8f558d681150deee5b3844759c832308cfba38ba5e4f8022fcd52dda0746a662",
+    "admin-run-command-compact-light.png": "411ca9a75bf6d0332a5f4db3a45998b587196bfd4d50f78e8752ed3b5b5f1c00",
+    "admin-run-verification-dark.png": "f0ce26ad45d70b941c23b57e7fd2696787d76a2cf29c9790c1eb3ae5dc746b23",
+    "admin-run-verification-empty-dark.png": "e044149bda6e4e8e446c1f3e0cc955d78165ac86a03f380a71865ddcc79bc6d6",
+    "admin-run-verification-scope-dark.png": "6cc83af186ab0740b420cefbb1fcca5308e70b5607aa23fdb66bca82c298498b",
+    "admin-settings-compact-light.png": "87d8c0f32472872c3b0bcb1da3a5ae304de814c89f4c77d47e0f4825ae912589",
+    "admin-shutdown-confirmation.png": "c71b0af10a29cb63667e9eeb2338a9e08dfca82ec14ed55ce5e244523385f69a",
+    "admin-task-inline-dark.png": "e0fe9af900b837c46ada8492b3db29b7619b222692e1533c49cd827e562cd481",
+    "admin-terminal-dark.png": "e54faeb4631d3f89daf97933db601a1f827b99bec35459216bbf0c976eacca18",
     "anonymous-settings-login-light.png": "4b556b43bec16f0831f9b01bf62d7caa1b7b121c0244dcb951a3fe35d40b4910",
     "anonymous-settings-login-mobile.png": "860b9b36fc912cd54b75343b030333de031bb1c57474163f08080b9480b17f40"
   },
@@ -83,11 +83,11 @@
   "resource_metrics": {
     "task_process_count": 0,
     "service_process_count": 2,
-    "idle_window_seconds": 6.01,
-    "server_rss_mib": 61.574,
-    "server_cpu_one_core_percent": 1.002,
-    "renderer_js_heap_mib": 8.802,
-    "renderer_idle_cpu_one_core_percent": 0.989,
+    "idle_window_seconds": 6.009,
+    "server_rss_mib": 62.02,
+    "server_cpu_one_core_percent": 1.257,
+    "renderer_js_heap_mib": 8.801,
+    "renderer_idle_cpu_one_core_percent": 0.976,
     "dom_nodes": 1868,
     "dom_documents": 2,
     "dom_event_listeners": 464,
@@ -195,6 +195,6 @@
     "task-source-path-list"
   ],
   "interaction_metrics": {
-    "terminal_to_tasks_next_paint_ms": 16.5
+    "terminal_to_tasks_next_paint_ms": 19.6
   }
 }
