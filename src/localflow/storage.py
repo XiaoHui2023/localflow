@@ -114,6 +114,9 @@ class Store:
             """CREATE INDEX IF NOT EXISTS batches_configuration_recent
             ON batches(configuration_path, created_at DESC)"""
         )
+        self._db.execute(
+            "CREATE INDEX IF NOT EXISTS batch_tasks_by_task ON batch_tasks(task_id)"
+        )
         self._migrate_legacy_runtime_seeds()
 
     def close(self) -> None:
@@ -398,6 +401,7 @@ class Store:
         before: tuple[str, str] | None = None,
         after: tuple[str, str] | None = None,
         ascending: bool = False,
+        include_configuration: bool = False,
     ) -> list[TaskRecord]:
         clauses: list[str] = []
         values: list[Any] = []
@@ -423,17 +427,30 @@ class Store:
             ("ended_at", "<=", ended_to),
         ):
             if value is not None:
-                clauses.append(f"{column} {operator} ?")
+                clauses.append(f"tasks.{column} {operator} ?")
                 values.append(value)
         if before:
-            clauses.append("(created_at < ? OR (created_at = ? AND id < ?))")
+            clauses.append("(tasks.created_at < ? OR (tasks.created_at = ? AND tasks.id < ?))")
             values.extend([before[0], before[0], before[1]])
         if after:
-            clauses.append("(created_at > ? OR (created_at = ? AND id > ?))")
+            clauses.append("(tasks.created_at > ? OR (tasks.created_at = ? AND tasks.id > ?))")
             values.extend([after[0], after[0], after[1]])
-        sql = "SELECT * FROM tasks" + ((" WHERE " + " AND ".join(clauses)) if clauses else "")
+        sql = "SELECT tasks.*"
+        if include_configuration:
+            sql += """, CASE WHEN batches.configuration_path IS NOT NULL
+                THEN 'file:' || batches.configuration_path
+                WHEN json_type(batches.values_json, '$.configuration_max_concurrency') = 'integer'
+                THEN 'batch:' || batches.id END AS configuration_scope,
+                CASE WHEN json_type(batches.values_json, '$.configuration_max_concurrency') = 'integer'
+                THEN json_extract(batches.values_json, '$.configuration_max_concurrency')
+                END AS configuration_limit"""
+        sql += " FROM tasks"
+        if include_configuration:
+            sql += " LEFT JOIN batch_tasks ON batch_tasks.task_id=tasks.id LEFT JOIN batches ON batches.id=batch_tasks.batch_id"
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
         direction = "ASC" if ascending else "DESC"
-        sql += f" ORDER BY created_at {direction}, id {direction} LIMIT ?"
+        sql += f" ORDER BY tasks.created_at {direction}, tasks.id {direction} LIMIT ?"
         values.append(min(max(limit, 1), 10_000))
         return [self._task(row) for row in self._db.execute(sql, values)]
 
@@ -730,7 +747,10 @@ class Store:
             if row["status_key"]
             else Store._display_status(snapshot, state, row["exit_code"], row["interrupt_stage"])
         )
+        columns = row.keys()
         return TaskRecord(
+            configuration_scope=row["configuration_scope"] if "configuration_scope" in columns else None,
+            configuration_limit=row["configuration_limit"] if "configuration_limit" in columns else None,
             id=row["id"],
             state=state,
             name=row["name"],

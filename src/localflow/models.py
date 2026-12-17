@@ -6,7 +6,7 @@ import shlex
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
@@ -291,6 +291,7 @@ COMMON_CONFIG_FIELDS = frozenset(
         "command",
         "labels",
         "mutex_keys",
+        "max_concurrency",
         "custom",
         "stop",
         "variables",
@@ -312,6 +313,7 @@ class CommonConfigFields(BaseModel):
     command: CommandInput | None = None
     labels: list[str] | None = Field(default=None, max_length=64)
     mutex_keys: list[str] | None = Field(default=None, max_length=32)
+    max_concurrency: Annotated[int, Field(strict=True, ge=1, le=4096)] | Literal["unlimited"] | None = None
     custom: dict[str, Any] | None = None
     stop: StopStrategy | None = None
     variables: dict[str, Any] | None = None
@@ -449,6 +451,8 @@ class TaskDraft(TaskCreate):
 
 
 class TaskRecord(TaskCreate):
+    configuration_scope: str | None = Field(default=None, exclude=True)
+    configuration_limit: int | None = Field(default=None, exclude=True)
     id: str
     state: TaskState
     created_at: datetime

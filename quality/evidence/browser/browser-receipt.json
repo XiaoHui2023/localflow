@@ -1,8 +1,8 @@
 {
-  "completed_at": "2026-11-12T07:55:41.585Z",
+  "completed_at": "2026-12-17T09:59:42.678Z",
   "browser": "Microsoft Edge",
-  "browser_version": "157.0.4341.46",
-  "base_url": "http://192.168.1.118:19820",
+  "browser_version": "159.0.4402.55",
+  "base_url": "http://192.168.1.118:45907",
   "result": "passed",
   "source_files": {
     "frontend/index.html": "a6a84d305fed5896d32ad37d64a7b0260ddf6176c01aa9461cb13217f99e1e64",
@@ -25,35 +25,35 @@
     "frontend/src/case-picker.css": "b45bffa1c903b3c4215fcbe1e45daef3f3bbd01d93e3b49792c442276f86b20f",
     "frontend/src/run-inspection.css": "35d4fb5bcb16fa5f2a813b231f4a7b2e8e0511a2747607366b1cdd36322a899d",
     "frontend/e2e/ui-quality.js": "9fb936a610ec0e1bdbb9ab083df76394f9e9ac3abf12636f727fe4e9bdb371f3",
-    "frontend/e2e/localflow.spec.js": "f9bbfa59b05cc3e8ce555f46a3f89e66e2e4d854028a9cb515ea84e133bf5745",
+    "frontend/e2e/localflow.spec.js": "b5c27b0c2a494a6cdda7914bb2aa6a88b3a929185e9255b24d07e7a8c31806c0",
     "frontend/e2e/compatibility.spec.js": "9c233aaec7c6d24e540658ced5a5de8add0871ec6cce87bf3f79a0560226987f",
     "frontend/e2e/shutdown-live.spec.js": "cca33f197e1e1fc2e95f7733362374772b9f867002e86299f4347df7faa1e43d",
     "frontend/e2e/legacy-browser.mjs": "047dec2d35a08db47abbdab434ef6f8c78540bc63db773f8a0af53002efbfcba",
     "frontend/playwright.config.js": "c1c55eaed8da3b2dc540f78b219314e30c15f0e383ef2c8ae0f75870ce3a5fd8",
     "frontend/vite.config.js": "1b6ae4282f9f512ada4f4ef53a4662db6eafa2364c5875b71ca7a5987e0f8b55",
-    "frontend/package.json": "bc24ad88606512db4edbe570894aa80bdea0bc834a6554beb33989e42bc25076",
-    "frontend/package-lock.json": "385dfee5156aceb98b541ed5d3a3c4e0b3a6ad42f56b3fbafb23912811281d4c",
+    "frontend/package.json": "4bea6579d80f4bdba3d51d6ce2386e7780dc4d9efdf462071dce880fdc3a3c74",
+    "frontend/package-lock.json": "3405f6880894ca2b099688b2495914b7fb402f79a8efed48da8fb4c485383e00",
     "quality/resource-budgets.json": "28d9fcc4954cb1f21376cc8f561b522e011ff39730fdfdaf0cfbdaa801bc06f0",
     "tools/check_quality.py": "520938fc17c2c335e13df448b89fb503b15903053e73509c1ab5892f8331fc43",
     "tools/run_browser_quality.py": "b902141b2c71930882927b0d95bea6d25fd80c3ccc97921b3d0be26e6ba1c3b1",
-    "tools/run_linux_browser_quality.py": "1f46c4a9bde104a6df94cc3699dddccf3a68e0dec052fbdb24158c159a1155ab",
+    "tools/run_linux_browser_quality.py": "5acc0dde1f419325c2a84227d0d4e45d8bc1ba06b73e3e20780d25981502569a",
     "tests_target/test_browser_shutdown.py": "5bb0199b9d3065fbe1c828d6592bdef0a5904ab6c20719285bba92ee10289a9a"
   },
   "screenshots": {
-    "admin-common-configurations-light.png": "292d93bb4caa49640559ecc2a2f55743c10ecf52133303834fe16b56be3079e1",
-    "admin-config-explorer-dark.png": "ff43335bf9bddbf48bfe2ce6a425cee49a28335d11886f54015b43b1e258da34",
-    "admin-empty-light.png": "4ef555eb95b2432ac3bece2bf95acb866da08fe206c5e4dfc5142b7ef750a8e9",
-    "admin-mobile-390.png": "3f7140865fbe8c923ac26fb73f378d6c5ff1918c8a049477ee64e857b299f3f3",
-    "admin-run-command-compact-light.png": "a11eb40d9d17e42d7d68c4853adcb33360978dbce29613f9842e98130a9713b6",
-    "admin-run-verification-dark.png": "011293d8acaa3e48de102d611a2db33c84b3aa78c29083bd79800542d332d142",
-    "admin-run-verification-empty-dark.png": "2b1e22bf1c88fbc7aa36a4b9364b5c399c3c8f894428cfcc776fb84c6a8e7cb2",
-    "admin-run-verification-scope-dark.png": "47e6dc82b3763a297099d9fb3629266eba88bc44e70687a3ff89af9e111ffec0",
-    "admin-settings-compact-light.png": "b63cc73f53eae248282bdbab8f7d9f62a4beef22aa2f3dde54a41943708b4bb7",
-    "admin-shutdown-confirmation.png": "c357cf68495d11a07a681372877c6e6eac6da022819fb81cf4f9685d89dae849",
-    "admin-task-inline-dark.png": "0924b68e108cdb5e1cb143cd987043fda6d4943c413c06175be31edd0742e4c2",
-    "admin-terminal-dark.png": "0a047b8878a00556ac0b7746c71c495f998f5a008c5b4f65df181a9d80c8e67d",
-    "anonymous-settings-login-light.png": "2590243d938aaaca9780df1edf2e7be8bb394ce38957fee016193d8bb9eb2e56",
-    "anonymous-settings-login-mobile.png": "5579b9bbc1acadbdd172e0ea531ded7d8d1832c9cb690fce6791b0efb1a49e6b"
+    "admin-common-configurations-light.png": "c4ae312c66a10f300592b28d74f2206e14e3f57621a5eb449150b7d028d6aa42",
+    "admin-config-explorer-dark.png": "f3e7626a71cd865edcbb9fb1746ab1f03bae7e985fb42d941a4757b1e8773958",
+    "admin-empty-light.png": "eeaa25572b89cd38db54b2621644dc2b93c20e7eaca2d64ac15ed6189c2f61e2",
+    "admin-mobile-390.png": "7f19a1e0d53ec0f8de75802a75173f0562beed65ca4a73057854d032a4efcd94",
+    "admin-run-command-compact-light.png": "750c8c43c8bc6c8ab7cf206fc018ea21549f5ec82193c814bfc7da27f096c2e0",
+    "admin-run-verification-dark.png": "fac8350e70112c3384049b91756765cc9f3d706bc603d26da8c0228477fddfc7",
+    "admin-run-verification-empty-dark.png": "397edbeb290b6ee6994cebc51be5708445c8d71ac861808065e889ae67e0ac5a",
+    "admin-run-verification-scope-dark.png": "ed5adf8343141ff12c8f167fa0979260e503574d6f0794152d7ed8ecd9880f65",
+    "admin-settings-compact-light.png": "e19d8219b919278b74f1c666c4412348abd837d1d7292552940e0313acd1a9f0",
+    "admin-shutdown-confirmation.png": "2d242eac07b640579a8f87c3c0d42b193b055a45b3560273d0af08c55dc5ef18",
+    "admin-task-inline-dark.png": "15d51e4301f28450c824a7446d524f07cb6ba8cd39303ff6e584e60ed6d3ed4c",
+    "admin-terminal-dark.png": "8b46ef9ed0af53d062313a99c1de8c2fd6b159496cfcd7cceb96abbb89026e11",
+    "anonymous-settings-login-light.png": "4b556b43bec16f0831f9b01bf62d7caa1b7b121c0244dcb951a3fe35d40b4910",
+    "anonymous-settings-login-mobile.png": "860b9b36fc912cd54b75343b030333de031bb1c57474163f08080b9480b17f40"
   },
   "resource_contract": {
     "schema_version": 1,
@@ -83,11 +83,11 @@
   "resource_metrics": {
     "task_process_count": 0,
     "service_process_count": 2,
-    "idle_window_seconds": 6.013,
-    "server_rss_mib": 61.633,
-    "server_cpu_one_core_percent": 0.739,
-    "renderer_js_heap_mib": 8.815,
-    "renderer_idle_cpu_one_core_percent": 1.022,
+    "idle_window_seconds": 6.01,
+    "server_rss_mib": 61.574,
+    "server_cpu_one_core_percent": 1.002,
+    "renderer_js_heap_mib": 8.802,
+    "renderer_idle_cpu_one_core_percent": 0.989,
     "dom_nodes": 1868,
     "dom_documents": 2,
     "dom_event_listeners": 464,
@@ -96,7 +96,7 @@
     "terminal_ack_frames": 11
   },
   "bundle_metrics": {
-    "initial_legacy_entry_gzip_mib": 0.218
+    "initial_legacy_entry_gzip_mib": 0.216
   },
   "assertions": [
     "testing-ui-revision-auto-reload",
@@ -195,6 +195,6 @@
     "task-source-path-list"
   ],
   "interaction_metrics": {
-    "terminal_to_tasks_next_paint_ms": 18.9
+    "terminal_to_tasks_next_paint_ms": 16.5
   }
 }

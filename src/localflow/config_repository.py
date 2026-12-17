@@ -47,6 +47,9 @@ class ConfigRepository:
             raise ValueError("unsupported config format")
         return path
 
+    def canonical_path(self, relative: str) -> str:
+        return self._path(relative).relative_to(self.root).as_posix()
+
     def _resolve(self, relative: str) -> Path:
         """Resolve content access while leaving the directory entry untouched."""
         return self._path(relative).resolve()

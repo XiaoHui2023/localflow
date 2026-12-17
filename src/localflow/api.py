@@ -968,7 +968,11 @@ def create_app(
             raise HTTPException(422, f"configuration expansion failed: {exc}") from None
         batch_id, records = tasks.submit_batch(
             str(plugin_name),
-            {"configuration": payload.configuration, "inputs": payload.inputs},
+            {
+                "configuration": payload.configuration,
+                "inputs": payload.inputs,
+                "configuration_max_concurrency": payload.configuration.get("max_concurrency"),
+            },
             drafts,
             (actor, route, idempotency_key) if idempotency_key else None,
         )
@@ -1285,6 +1289,7 @@ def create_app(
         idempotency_key: Annotated[str | None, Header()] = None,
     ):
         try:
+            path = config.canonical_path(path)
             document = config.parse(path)
             diagnosis = diagnose_config(document, plugins)
             if not diagnosis.runnable:
@@ -1301,7 +1306,11 @@ def create_app(
         route = f"/api/v1/config/files/{path}/runs"
         batch_id, records = tasks.submit_batch(
             str(document["plugin"]),
-            {"configuration_path": path, "inputs": payload.inputs},
+            {
+                "configuration_path": path,
+                "inputs": payload.inputs,
+                "configuration_max_concurrency": document.get("max_concurrency"),
+            },
             drafts,
             (actor, route, idempotency_key) if idempotency_key else None,
         )

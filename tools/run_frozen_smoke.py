@@ -48,6 +48,56 @@ def wait_for(predicate, timeout: float, message: str):
     raise RuntimeError(f"{message}; last error: {last_error}")
 
 
+def check_configuration_concurrency(opener, endpoint, root, isolated, headers):
+    release = isolated / "configuration-release"
+    document = {
+        "plugin": "command",
+        "name": "configuration concurrency smoke",
+        "working_directory": str(root),
+        "command": ["/usr/bin/python3", "-c",
+                    "import sys, time\nfrom pathlib import Path\n"
+                    "while not Path(sys.argv[1]).exists(): time.sleep(0.05)", str(release)],
+    }
+
+    def submit(name):
+        _, body = request(opener, endpoint + f"/api/v1/config/files/{name}.json/runs",
+                          "POST", {}, headers)
+        return json.loads(body)["task_ids"][0]
+
+    def task(task_id):
+        _, body = request(opener, endpoint + f"/api/v1/tasks/{task_id}")
+        return json.loads(body)
+
+    for name in ("a", "b"):
+        (root / f"config/concurrency-smoke-{name}.json").write_text(
+            json.dumps({**document, "labels": ["shared"], "max_concurrency": 1}), encoding="utf-8"
+        )
+    try:
+        first = submit("concurrency-smoke-a")
+        waiting = submit("concurrency-smoke-a")
+        other = submit("concurrency-smoke-b")
+        wait_for(
+            lambda: task(first)["state"] == task(other)["state"] == "running"
+            and task(waiting)["state"] == "queued"
+            and task(waiting)["blocked_by"] == [first],
+            15, "configuration concurrency did not isolate two files",
+        )
+        other_file = root / "config/concurrency-smoke-a.json"
+        other_file.write_text(
+            json.dumps({**document, "labels": ["independent"], "max_concurrency": 1}),
+            encoding="utf-8",
+        )
+        other_tag = submit("concurrency-smoke-a")
+        wait_for(lambda: task(other_tag)["state"] == "queued", 15,
+                 "global capacity did not count the existing tasks")
+    finally:
+        release.touch()
+    wait_for(
+        lambda: all(task(task_id)["state"] == "succeeded" for task_id in (first, waiting, other, other_tag)),
+        15, "configuration concurrency did not refill the released slot",
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, required=True)
@@ -188,6 +238,8 @@ def main() -> None:
             completed_task = wait_for(completed, 30, "frozen smoke task did not succeed")
             if completed_task.get("output_integrity", {}).get("complete") is not True:
                 raise RuntimeError("frozen task does not expose complete capture health")
+            check_configuration_concurrency(opener, endpoint, root, isolated, headers)
+
             _, log_body = request(opener, endpoint + f"/api/v1/tasks/{task_id}/logs")
             output = base64.b64decode(json.loads(log_body)["data"])
             if b"LOCALFLOW_FROZEN_OK" not in output:

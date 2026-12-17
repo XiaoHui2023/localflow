@@ -448,10 +448,10 @@ class PluginRegistry:
         values = {
             key: value
             for key, value in resolved.items()
-            if key not in {"plugin", "stop", "variables"}
+            if key not in {"plugin", "stop", "variables", "max_concurrency"}
             and not (key in COMMON_CONFIG_FIELDS and value is None)
         }
-        values.update({key: value for key, value in overrides.items() if key not in {"plugin", "stop", "variables"}})
+        values.update({key: value for key, value in overrides.items() if key not in {"plugin", "stop", "variables", "max_concurrency"}})
         return values
 
     def resolve_config_document(

@@ -40,9 +40,17 @@ def wait_for_endpoint(root: Path, process: subprocess.Popen[bytes]) -> str:
 
 
 def pull_image(docker: str, image: str) -> None:
+    # These legacy test tags are fixed versions. A cached image avoids
+    # depending on registry availability for repeated offline acceptance.
+    cached = subprocess.run(
+        [docker, "image", "inspect", image], capture_output=True, check=False, timeout=15
+    )
+    if cached.returncode == 0:
+        print(f"Using cached legacy browser image: {image}", flush=True)
+        return
     for attempt in range(3):
         try:
-            result = subprocess.run([docker, "pull", image], check=False, timeout=300)
+            result = subprocess.run([docker, "pull", image], check=False, timeout=90)
         except subprocess.TimeoutExpired:
             result = None
         if result is not None and result.returncode == 0:

@@ -1279,6 +1279,19 @@
       ],
       "test": "tests_v2/test_task_environment_policy.py;tests_target/test_task_environment.py;tools/reproduce_task_environment.py",
       "owner": "instance-default-login-environment"
+    },
+    {
+      "metric": "QM-083",
+      "requirement": [
+        "RQ-209"
+      ],
+      "owner": "configuration-task-admission",
+      "test": "tests_v2/test_configuration_concurrency.py;tools/run_frozen_smoke.py",
+      "oracle": "normal file runs share slots across batches with identical tag sets, independent tag sets and files run separately, existing case mutex and global capacity apply, and stopped slots refill after database reload",
+      "mutant": "omit group capacity, group by file only, group by individual case or disable same-case mutex",
+      "evidence": "tests_v2/test_configuration_concurrency.py",
+      "status": "passed",
+      "claim_scope": "source API and database reload verified; frozen smoke required by release CI"
     }
   ]
 }

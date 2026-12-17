@@ -78,7 +78,7 @@ class TaskService:
         self._last_cleanup = 0.0
         self._queue_cursor: tuple[str, str] | None = None
 
-    def _all_tasks(self, states: list[TaskState | str]):
+    def _all_tasks(self, states: list[TaskState | str], **options):
         """Iterate scheduler-owned task state without a presentation-size ceiling."""
         cursor: tuple[str, str] | None = None
         while True:
@@ -87,6 +87,7 @@ class TaskService:
                 limit=TASK_PAGE_SIZE,
                 after=cursor,
                 ascending=True,
+                **options,
             )
             if not page:
                 return
@@ -433,10 +434,28 @@ class TaskService:
         return {"tasks": len(deleted_ids), "log_directories": removed}
 
     async def _schedule(self) -> None:
-        active = self._all_tasks(["starting", "running", "stopping"])
+        active = self._all_tasks(["starting", "running", "stopping"], include_configuration=True)
         capacity = self.max_concurrency
+        configuration_tasks: dict[tuple[str, tuple[str, ...]], list[str]] = {}
+        configuration_limits: dict[tuple[str, tuple[str, ...]], int] = {}
+
+        def group(task: TaskRecord) -> tuple[str, tuple[str, ...]] | None:
+            if task.configuration_scope is None:
+                return None
+            return task.configuration_scope, tuple(sorted(task.labels))
+
+        def reserve(task: TaskRecord) -> None:
+            scope = group(task)
+            if scope is None:
+                return
+            configuration_tasks.setdefault(scope, []).append(task.id)
+            if task.configuration_limit is not None:
+                previous = configuration_limits.get(scope, task.configuration_limit)
+                configuration_limits[scope] = min(previous, task.configuration_limit)
+
         holders: dict[str, list[str]] = {}
         for task in active:
+            reserve(task)
             if capacity is not None:
                 capacity -= 1
             for key in task.mutex_keys:
@@ -459,11 +478,12 @@ class TaskService:
             limit=scan_limit,
             after=self._queue_cursor,
             ascending=True,
+            include_configuration=True,
         )
         if not queued and self._queue_cursor is not None:
             self._queue_cursor = None
             queued = self.store.list_tasks(
-                states=["queued"], limit=scan_limit, ascending=True
+                states=["queued"], limit=scan_limit, ascending=True, include_configuration=True
             )
         last_scanned: TaskRecord | None = None
         scanned_all = True
@@ -472,9 +492,16 @@ class TaskService:
                 scanned_all = False
                 break
             last_scanned = task
-            if held.intersection(task.mutex_keys):
-                blocked_keys = sorted(held.intersection(task.mutex_keys))
-                blockers = [owner for key in task.mutex_keys for owner in holders.get(key, [])]
+            blocked_keys = sorted(held.intersection(task.mutex_keys))
+            blockers = [owner for key in blocked_keys for owner in holders[key]]
+            scope = group(task)
+            if scope is not None:
+                running = configuration_tasks.get(scope, [])
+                limits = (configuration_limits.get(scope), task.configuration_limit)
+                limit = min((value for value in limits if value is not None), default=None)
+                if limit is not None and len(running) >= limit:
+                    blockers.extend(running)
+            if blockers:
                 self.store.set_blocked_by(task.id, blockers, blocked_keys)
                 continue
             self.store.set_blocked_by(task.id, [], [])
@@ -485,6 +512,7 @@ class TaskService:
                 started_at=_now(),
                 started_monotonic=time.monotonic(),
             ):
+                reserve(task)
                 for key in task.mutex_keys:
                     holders.setdefault(key, []).append(task.id)
                 held.update(task.mutex_keys)

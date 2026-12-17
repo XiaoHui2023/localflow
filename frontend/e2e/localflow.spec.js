@@ -1476,7 +1476,7 @@ test("plugin configuration console remains concise and operable in Edge", async 
     page.getByRole("button", { name: "配置无效", exact: true }),
   ).toBeDisabled();
   await page.locator('[data-file="config/verification/demo.yaml"]').click();
-  await expect(page.getByText("smoke", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-case="smoke"]')).toBeVisible();
   await expect(page.locator('[data-case="case-a"]')).toBeVisible();
   await expect(page.locator(".inspection-item")).toContainText([
     "工作目录",
