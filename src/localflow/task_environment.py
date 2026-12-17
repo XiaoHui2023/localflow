@@ -196,10 +196,13 @@ class TaskEnvironment:
                 "input_path": str(input_path), "timeout_seconds": _PROBE_SECONDS,
             })
             argv, bootstrap = owner_bootstrap(command, directory, state_root)
-            process = await asyncio.create_subprocess_exec(
-                *argv, cwd=home, env=bootstrap, stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
-            )
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    *argv, cwd=home, env=bootstrap, stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, start_new_session=True,
+                )
+            except OSError as exc:
+                raise RuntimeError(f"could not start login probe owner: {exc.strerror or exc}") from exc
             combined = asyncio.gather(read_environment_capture(process.stdout), process.wait(), return_exceptions=True)
             try:
                 captured, code = await asyncio.wait_for(asyncio.shield(combined), timeout=_PROBE_SECONDS + 10)

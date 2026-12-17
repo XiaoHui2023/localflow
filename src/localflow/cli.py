@@ -130,6 +130,8 @@ def _serve(paths: LocalFlowPaths) -> None:
         log_level="info",
         # Avoid the SansIO shutdown race when the peer is already closing.
         ws="websockets",
+        # Keep subprocess launch on asyncio across source and glibc-baseline bundles.
+        loop="asyncio",
         ssl_certfile=settings.server.tls_certfile,
         ssl_keyfile=settings.server.tls_keyfile,
         forwarded_allow_ips=",".join(settings.server.trusted_proxies),
