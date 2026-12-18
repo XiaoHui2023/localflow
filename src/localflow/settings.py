@@ -88,7 +88,7 @@ class RetentionSettings(BaseModel):
     def normalize_legacy_durations(self) -> RetentionSettings:
         legacy = [value for value in (self.log_days, self.event_days) if value is not None]
         if legacy and any(value != self.task_days for value in legacy):
-            raise ValueError("retention uses one task_days duration for task data and terminal output")
+            raise ValueError("legacy retention durations must match task_days")
         return self
 
 

@@ -465,6 +465,7 @@ class TaskRecord(TaskCreate):
     blocked_by: list[str] = Field(default_factory=list)
     blocked_keys: list[str] = Field(default_factory=list)
     log_size: int = 0
+    log_reclaimed: bool = False
     started_monotonic: float | None = None
     elapsed_seconds: float | None = None
     status: TaskStatus

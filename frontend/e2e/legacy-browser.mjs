@@ -58,6 +58,9 @@ try {
   }
   const config = await driver.wait(until.elementLocated(By.css("[data-file='config/command/hello-world.yaml']")), 20_000);
   await config.click();
+  // The shared workspace can contain earlier compatibility fixtures. Wait for
+  // the selected file to finish replacing the initially opened configuration.
+  await driver.wait(async () => (await driver.findElement(By.css(".workbench-context")).getText()) === "hello-world.yaml", 15_000);
   await driver.findElement(By.xpath("//button[normalize-space()='编辑']")).click();
   await driver.wait(until.elementLocated(By.css(".monaco-editor")), 30_000);
   step = "verify real-time notification";
@@ -109,6 +112,14 @@ try {
   }
 } catch (error) {
   const observed = await diagnostics();
+  observed.editor = await driver.executeScript(`return {
+    placeholder: document.querySelector('.editor-loading')?.textContent || null,
+    editorStack: Boolean(document.querySelector('.editor-stack')),
+    monacoReady: Boolean(window.monaco?.editor),
+    requestedAssets: performance.getEntriesByType('resource')
+      .map((entry) => new URL(entry.name).pathname)
+      .filter((pathname) => pathname.startsWith('/assets/')),
+  }`).catch(() => null);
   throw new Error(`legacy browser failed at ${step}: ${error}\n${JSON.stringify(observed, null, 2)}`);
 } finally {
   await driver.quit();

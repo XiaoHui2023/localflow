@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import time
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
@@ -372,66 +373,76 @@ class TaskService:
     def maintain(self, now: datetime | None = None) -> dict[str, int]:
         cleanup_environment_probes(self.root)
         now = now or datetime.now(UTC)
-        task_before = (now - timedelta(days=self.retention.task_days)).isoformat()
-        event_before = task_before
-        deleted_ids = self.store.purge_retention(
-            tasks_before=task_before,
-            events_before=event_before,
-            idempotency_before=event_before,
-        )
+        before = (now - timedelta(days=self.retention.task_days)).isoformat()
+        self.store.expire_transient_records(before)
         logs_root = (self.root / "logs").resolve()
         logs_root.mkdir(parents=True, exist_ok=True)
-        removed = 0
-        for task_id in set(deleted_ids):
-            task_log = (logs_root / task_id).resolve()
-            if task_log.parent == logs_root and task_log.is_dir():
-                shutil.rmtree(task_log)
-                removed += 1
-                self.store.set_log_size(task_id, 0)
+        log_sizes = {}
+        for directory in logs_root.iterdir():
+            try:
+                if directory.resolve() == directory:
+                    size = (directory / "output.log").lstat()
+                    if stat.S_ISREG(size.st_mode):
+                        log_sizes[directory.name] = size.st_size
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.warning("Unable to measure task log: %s", directory, exc_info=True)
         total_limit = self.logging_settings.task_total_mb * MIB
-        task_directories = [
-            path for path in logs_root.iterdir() if path.is_dir() and path.name != "service"
-        ]
-        total_size = sum(
-            file.stat().st_size
-            for directory in task_directories
-            for file in directory.rglob("*")
-            if file.is_file()
-        )
-        for task_id in self.store.terminal_task_ids_oldest():
-            if total_size <= total_limit:
-                break
-            task_log = (logs_root / task_id).resolve()
-            if task_log.parent != logs_root or not task_log.is_dir():
+        total_size = sum(log_sizes.values())
+        keep_free = self.logging_settings.keep_free_mb * MIB
+        free_space = shutil.disk_usage(logs_root).free if keep_free else 0
+        removed = 0
+        for task_id, ended_at, cleanup in self.store.retained_terminal_logs():
+            if cleanup is None and ended_at >= before and total_size <= total_limit and (
+                not keep_free or free_space > keep_free
+            ):
                 continue
-            size = sum(file.stat().st_size for file in task_log.rglob("*") if file.is_file())
-            if not self.store.purge_terminal_task(task_id):
-                continue
-            shutil.rmtree(task_log)
-            total_size -= size
-            removed += 1
-            deleted_ids.append(task_id)
-        instances = (self.root / "runtime" / "instances").resolve()
-        for task_id in set(deleted_ids):
-            if os.name != "nt":
-                from .control import control_socket_path
-
-                control_socket_path(self.root, task_id).unlink(missing_ok=True)
-            for suffix in (".json", ".exit", ".sock", ".env.json"):
-                candidate = (instances / f"{task_id}{suffix}").resolve()
-                if candidate.parent == instances:
-                    candidate.unlink(missing_ok=True)
+            try:
+                if self._reclaim_task_log(logs_root, task_id, cleanup == "pending"):
+                    removed += 1
+                    total_size -= log_sizes.pop(task_id, 0)
+                    if keep_free and free_space <= keep_free:
+                        free_space = shutil.disk_usage(logs_root).free
+            except OSError:
+                logger.warning("Unable to reclaim task log: %s", task_id, exc_info=True)
         from .runtime_cache import collect_runtime_cache
 
         collect_runtime_cache(self.root)
         self._last_cleanup = time.monotonic()
         logger.debug(
-            "retention complete tasks=%s log_directories=%s task_log_bytes=%s",
-            len(deleted_ids),
-            removed,
-            total_size,
+            "retention complete reclaimed_logs=%s task_log_bytes=%s", removed, total_size
         )
-        return {"tasks": len(deleted_ids), "log_directories": removed}
+        return {"reclaimed_logs": removed}
+
+    def _reclaim_task_log(self, logs_root: Path, task_id: str, pending: bool) -> bool:
+        directory = logs_root / task_id
+        if directory.parent != logs_root or directory.resolve() != directory:
+            return False
+        output = directory / "output.log"
+        try:
+            mode = output.lstat().st_mode
+            if not stat.S_ISREG(mode):
+                return False
+            if not pending:
+                # A restart can distinguish interrupted cleanup from a log that never existed.
+                self.store.update_log_cleanup(task_id, "pending")
+                pending = True
+            output.unlink()
+        except FileNotFoundError:
+            pass
+        output.with_suffix(".log.integrity.json").unlink(missing_ok=True)
+        with suppress(OSError):
+            directory.rmdir()
+        instances = (self.root / "runtime" / "instances").resolve()
+        for suffix in (".json", ".exit", ".sock", ".env.json"):
+            (instances / f"{task_id}{suffix}").unlink(missing_ok=True)
+        if os.name != "nt":
+            from .control import control_socket_path
+
+            control_socket_path(self.root, task_id).unlink(missing_ok=True)
+        self.store.update_log_cleanup(task_id, "reclaimed" if pending else "absent")
+        return pending
 
     async def _schedule(self) -> None:
         active = self._all_tasks(["starting", "running", "stopping"], include_configuration=True)
@@ -910,9 +921,11 @@ class TaskService:
     def read_log(self, task_id: str, offset: int = 0, limit: int = 262144) -> tuple[bytes, int]:
         self.store.get_task(task_id)
         path = self.root / "logs" / task_id / "output.log"
-        if not path.exists():
+        try:
+            stream = path.open("rb")
+        except FileNotFoundError:
             return b"", offset
-        with path.open("rb") as stream:
+        with stream:
             stream.seek(max(offset, 0))
             data = stream.read(min(max(limit, 1), 1048576))
             return data, stream.tell()
@@ -938,14 +951,16 @@ class TaskService:
         # need a compact find field, not a second regular-expression language.
         pattern = re.compile(re.escape(query), re.IGNORECASE)
         path = self.root / "logs" / task_id / "output.log"
-        if not path.exists():
+        try:
+            stream = path.open("rb")
+        except FileNotFoundError:
             return {"items": [], "truncated": False}
         items: list[dict[str, object]] = []
         overlap = b""
         absolute = 0
         lines_seen = 0
         deadline = time.monotonic() + timeout_seconds
-        with path.open("rb") as stream:
+        with stream:
             # A live producer must not extend this scan indefinitely. Search
             # the size observed on open; a later search sees later output.
             remaining = os.fstat(stream.fileno()).st_size

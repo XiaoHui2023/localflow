@@ -1,4 +1,5 @@
 """Byte windows that also fit the terminal's bounded visual-row buffer."""
+import os
 from pathlib import Path
 
 
@@ -6,14 +7,15 @@ def terminal_window(path: Path, start: int, end: int, columns: int = 80,
                     direction: str = "tail", hit: int | None = None) -> dict[str, int]:
     columns = min(1000, max(2, columns))
     try:
-        size = path.stat().st_size
+        stream = path.open("rb")
     except FileNotFoundError:
         return {"start": 0, "end": 0}
-    end = min(max(0, end), size)
-    start = min(end, max(0, start, end - 4 * 1024 * 1024))
-    if hit is not None:
-        start = max(start, min(end, hit) - 1024)
-    with path.open("rb") as stream:
+    with stream:
+        size = os.fstat(stream.fileno()).st_size
+        end = min(max(0, end), size)
+        start = min(end, max(0, start, end - 4 * 1024 * 1024))
+        if hit is not None:
+            start = max(start, min(end, hit) - 1024)
         stream.seek(start)
         data = stream.read(end - start)
 

@@ -28,7 +28,7 @@ async function surfaceReport(surface, inset) {
       role: node.getAttribute("role"),
       zIndex: getComputedStyle(node).zIndex,
     };
-  }, inset);
+  }, inset, { timeout: 1_000 });
 }
 
 export async function assertFloatingSurface(surface, { inset = 3, viewportPadding = 4 } = {}) {
@@ -69,8 +69,14 @@ export async function assertTooltipInteraction(page, trigger, expectedText) {
     obstacle.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;z-index:40;background:#f00;pointer-events:auto`;
     document.body.appendChild(obstacle);
   }, report.rect);
-  expect((await surfaceReport(surface, 3)).paintedOnTop).toBeTruthy();
-  await page.locator("[data-tooltip-obstacle]").evaluate((node) => node.remove());
+  try {
+    await expect(async () => {
+      await expect(surface).toBeVisible({ timeout: 800 });
+      expect((await surfaceReport(surface, 3)).paintedOnTop).toBeTruthy();
+    }).toPass({ timeout: 5_000 });
+  } finally {
+    await page.evaluate(() => document.querySelector("[data-tooltip-obstacle]")?.remove());
+  }
 
   await page.keyboard.press("Escape");
   await expect(surface).toHaveCount(0);

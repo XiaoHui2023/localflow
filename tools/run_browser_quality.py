@@ -137,6 +137,7 @@ def main() -> int:
                 "sigterm_grace_seconds": 0.2,
             }
         )
+        settings.setdefault("retention", {})["cleanup_interval_seconds"] = 10
         settings_path.write_text(yaml.safe_dump(settings, sort_keys=False), encoding="utf-8")
         task_path = root / "config" / "verification" / "demo.yaml"
         task = load_config_raw(task_path)

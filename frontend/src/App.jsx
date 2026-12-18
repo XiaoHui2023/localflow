@@ -716,6 +716,10 @@ function TaskTerminal({ task, interactive, theme, onStreamStatus }) {
   );
 }
 
+function ReclaimedLog() {
+  return <span className="log-reclaimed"><Trash2 aria-hidden="true" />日志已清理</span>;
+}
+
 function TaskDetail({ task, role, interrupt }) {
   const hidden = new Set(["source", "variable_sources"]);
   if (task.template === "verification") {
@@ -750,7 +754,9 @@ function TaskDetail({ task, role, interrupt }) {
           />
         )}
         <CopyValue label="工作目录" value={task.working_directory} />
-        <CopyValue label="终端输出" value={task.log_path} />
+        {task.log_reclaimed ? (
+          <div className="detail-time"><span>终端输出</span><ReclaimedLog /></div>
+        ) : <CopyValue label="终端输出" value={task.log_path} />}
         {custom.flatMap(([key, value]) =>
           key === "自定义文本" && Array.isArray(value)
             ? value.map((line, index) => (
@@ -1112,7 +1118,7 @@ function TerminalPage({ tasks, role, theme }) {
             <span className="terminal-status" role="status">
               {notice}
             </span>
-            {selected.output_integrity?.complete === false && (
+            {!selected.log_reclaimed && selected.output_integrity?.complete === false && (
               <p className="terminal-output-warning" role="alert">
                 终端日志不完整：{selected.output_integrity.reason === "file_limit"
                   ? "达到配置的保存上限，后续输出未保存。"
@@ -1124,13 +1130,13 @@ function TerminalPage({ tasks, role, theme }) {
             {selected.output_integrity?.complete == null && selected.output_integrity && (
               <p className="terminal-output-warning" role="status">该历史日志的保存完整性未经验证。</p>
             )}
-            <TaskTerminal
+            {selected.log_reclaimed ? <div className="terminal-output-warning"><ReclaimedLog /></div> : <TaskTerminal
               key={selected.id}
               task={selected}
               interactive={interactive}
               theme={theme}
               onStreamStatus={updateStreamStatus}
-            />
+            />}
           </>
         ) : (
           <div className="tasks-empty">

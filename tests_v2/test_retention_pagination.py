@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from localflow.api import create_app
 from localflow.cli import _display_host, _endpoint
 from localflow.models import TaskCreate, TaskState
 from localflow.service import TaskService, _elapsed
@@ -40,19 +42,21 @@ def test_wildcard_listener_displays_preferred_lan_address(monkeypatch) -> None:
     assert _display_host("127.0.0.1") == "127.0.0.1"
 
 
-def test_retention_removes_expired_terminal_data_but_keeps_newer_history(root: Path) -> None:
+def test_expiration_reclaims_output_but_preserves_batch_result_and_events(root: Path) -> None:
     store = Store(root / "runtime" / "localflow.db")
     now = datetime.now(UTC)
-    old = store.create_task("old", _draft(root, "old"))
+    (old,), _ = store.create_batch("batch", "simulation", {"test": 1}, [("old", _draft(root, "old"))])
     recent = store.create_task("recent", _draft(root, "recent"))
     active = store.create_task("active", _draft(root, "active"))
     store.transition(
         old.id,
         [TaskState.QUEUED],
-        TaskState.SUCCEEDED,
+        TaskState.FAILED,
         ended_at=(now - timedelta(days=10)).isoformat(),
-        exit_code=0,
+        exit_code=23,
     )
+    store.acknowledge(old.id, "admin")
+    owned_events = store.events_after(0)
     store.transition(
         recent.id,
         [TaskState.QUEUED],
@@ -67,6 +71,8 @@ def test_retention_removes_expired_terminal_data_but_keeps_newer_history(root: P
         descriptor = root / "runtime" / "instances" / f"{task_id}.json"
         descriptor.parent.mkdir(parents=True, exist_ok=True)
         descriptor.write_text("{}", encoding="utf-8")
+    project_output = root / "logs" / old.id / "simulation-report.txt"
+    project_output.write_text("preserve", encoding="utf-8")
     service = TaskService(
         root,
         store,
@@ -74,9 +80,15 @@ def test_retention_removes_expired_terminal_data_but_keeps_newer_history(root: P
         retention=RetentionSettings(task_days=5),
     )
     result = service.maintain(now)
-    assert result == {"tasks": 1, "log_directories": 1}
-    with pytest.raises(KeyError):
-        store.get_task(old.id)
+    assert result == {"reclaimed_logs": 1}
+    assert project_output.read_text() == "preserve"
+    assert not (project_output.parent / "output.log").exists()
+    old_record = store.get_task(old.id)
+    assert old_record.state == TaskState.FAILED and old_record.exit_code == 23
+    assert old_record.log_reclaimed and old_record.log_size == 0
+    assert store.get_batch("batch")["task_ids"] == [old.id]
+    assert store.is_acknowledged(old.id, "admin")
+    assert store.events_after(0)[:len(owned_events)] == owned_events
     assert store.get_task(recent.id).state == TaskState.SUCCEEDED
     assert store.get_task(active.id).state == TaskState.QUEUED
     assert (root / "logs" / recent.id / "output.log").exists()
@@ -84,7 +96,18 @@ def test_retention_removes_expired_terminal_data_but_keeps_newer_history(root: P
     assert not (root / "runtime" / "instances" / f"{old.id}.json").exists()
     assert (root / "runtime" / "instances" / f"{recent.id}.json").exists()
     assert (root / "runtime" / "instances" / f"{active.id}.json").exists()
+    assert service.maintain(now) == {"reclaimed_logs": 0}
     store.close()
+
+    app = create_app(root, settings=Settings(server=ServerSettings(anonymous_access="readonly")),
+                     start_scheduler=False)
+    with TestClient(app) as reader:
+        detail = reader.get("/api/v1/tasks/old").json()
+        assert detail["exit_code"] == 23 and detail["log_reclaimed"] is True
+        assert detail["log_path"] is None
+        assert detail["output_integrity"] == {"complete": False, "reason": "reclaimed"}
+        assert reader.get("/api/v1/tasks/old/logs/download").status_code == 410
+        assert reader.get("/api/v1/batches/batch").json()["task_ids"] == [old.id]
 
 
 def test_total_task_log_quota_removes_oldest_terminal_log(root: Path) -> None:
@@ -113,9 +136,88 @@ def test_total_task_log_quota_removes_oldest_terminal_log(root: Path) -> None:
     service.maintain(now)
     assert not (root / "logs" / "older").exists()
     assert (root / "logs" / "newer" / "output.log").exists()
-    with pytest.raises(KeyError):
-        store.get_task("older")
+    assert store.get_task("older").log_reclaimed
+    assert not store.get_task("newer").log_reclaimed
     store.close()
+
+
+def test_low_space_only_reclaims_finished_logs_and_resumes_pending_cleanup(root: Path, monkeypatch) -> None:
+    database = root / "runtime" / "localflow.db"
+    store = Store(database)
+    now = datetime.now(UTC)
+    for name in ("pending", "finished", "queued", "running", "missing"):
+        store.create_task(name, _draft(root, name))
+        if name in {"finished", "pending", "missing"}:
+            store.transition(name, [TaskState.QUEUED], TaskState.SUCCEEDED, ended_at=now.isoformat())
+        elif name == "running":
+            store.transition(name, [TaskState.QUEUED], TaskState.RUNNING)
+        if name != "missing":
+            output = root / "logs" / name / "output.log"
+            output.parent.mkdir(parents=True)
+            output.write_bytes(b"output")
+    store.update_log_cleanup("pending", "pending")
+    (root / "logs" / "pending" / "output.log").unlink()
+    store.close()
+
+    class DiskUsage:
+        free = 1
+
+    monkeypatch.setattr("localflow.service.shutil.disk_usage", lambda _path: DiskUsage())
+    store = Store(database)
+    service = TaskService(root, store, NoopExecutor())  # type: ignore[arg-type]
+    assert service.maintain(now) == {"reclaimed_logs": 2}
+    for name in ("finished", "pending"):
+        assert store.get_task(name).log_reclaimed
+        assert not (root / "logs" / name / "output.log").exists()
+    for name in ("queued", "running"):
+        assert not store.get_task(name).log_reclaimed
+        assert (root / "logs" / name / "output.log").is_file()
+    assert not store.get_task("missing").log_reclaimed
+    store.close()
+
+
+def test_legacy_database_migrates_without_changing_existing_history(root: Path) -> None:
+    database = root / "runtime" / "localflow.db"
+    store = Store(database)
+    store.create_batch("existing", "simulation", {}, [("case", _draft(root, "case"))])
+    store.transition("case", [TaskState.QUEUED], TaskState.FAILED,
+                     ended_at=datetime.now(UTC).isoformat(), exit_code=11)
+    store.close()
+    with sqlite3.connect(database) as legacy:
+        legacy.execute("DROP INDEX tasks_retained_logs")
+        legacy.execute("ALTER TABLE tasks DROP COLUMN log_cleanup")
+
+    store = Store(database)
+    record = store.get_task("case")
+    assert record.exit_code == 11 and not record.log_reclaimed
+    assert store.get_batch("existing")["task_ids"] == ["case"]
+    store.close()
+
+
+def test_history_capacity_rejects_new_submissions_but_records_existing_result(admin, root: Path) -> None:
+    store = admin.app.state.store
+    draft = _draft(root, "accepted")
+    task_id = admin.post("/api/v1/tasks", json=draft.model_dump(mode="json")).json()["task_id"]
+    batch_payload = {"configuration": {"plugin": "command", **draft.model_dump(mode="json")}}
+    batch_key = {"Idempotency-Key": "accepted"}
+    batch = admin.post("/api/v1/runs", json=batch_payload, headers=batch_key)
+    assert batch.status_code == 202
+    with sqlite3.connect(store.path) as conn:
+        pages = conn.execute("PRAGMA page_count").fetchone()[0]
+    # Simulate reaching the admission reserve without filling the machine disk.
+    store._history_page_limit = pages
+    refused = admin.post("/api/v1/tasks", json=draft.model_dump(mode="json"))
+    assert refused.status_code == 507
+    assert "logging.database_mb" in refused.json()["detail"]
+    assert admin.post("/api/v1/runs", json=batch_payload).status_code == 507
+    replay = admin.post("/api/v1/runs", json=batch_payload, headers=batch_key)
+    assert replay.json() == batch.json()
+    store.transition(task_id, [TaskState.QUEUED], TaskState.FAILED,
+                     ended_at=datetime.now(UTC).isoformat(), exit_code=2)
+    assert admin.get(f"/api/v1/tasks/{task_id}").json()["exit_code"] == 2
+    assert {item["id"] for item in admin.get("/api/v1/tasks").json()["items"]} == {
+        task_id, *batch.json()["task_ids"],
+    }
 
 
 def test_retained_log_budget_does_not_artificially_cap_concurrency() -> None:
@@ -135,7 +237,7 @@ def test_legacy_auto_concurrency_upgrades_to_unlimited() -> None:
         ExecutionSettings(max_concurrency=4097)
 
 
-def test_retention_defaults_to_three_days_for_task_and_output() -> None:
+def test_log_expiration_defaults_to_three_days_with_legacy_configuration_name() -> None:
     retention = RetentionSettings()
     assert retention.task_days == 3
     assert retention.log_days is None

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { expect, test } from "@playwright/test";
 
 const root = process.env.LOCALFLOW_QA_ROOT;
@@ -28,6 +29,32 @@ async function createTask(page, name, program) {
 async function detail(page, id) {
   return page.evaluate(async (id) => (await (await fetch(`/api/v1/tasks/${id}`)).json()), id);
 }
+
+test("expired output has a clear notice while the completed task remains", async ({ page }) => {
+  await login(page);
+  const name = "reclaimed-output";
+  const { task_id: id } = await createTask(page, name, "print('output before reclamation')");
+  await expect.poll(async () => (await detail(page, id)).state).toBe("succeeded");
+  expect((await page.request.get(`/api/v1/tasks/${id}/logs/download`)).ok()).toBe(true);
+  // Age one real completed task instead of changing the service wall clock.
+  execFileSync(python, ["-c", `
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE tasks SET ended_at=? WHERE id=?", ('2000-01-01T00:00:00+00:00', sys.argv[2]))
+`, path.join(root, ".localflow", "runtime", "localflow.db"), id], { windowsHide: true });
+  await expect.poll(async () => (await detail(page, id)).log_reclaimed, { timeout: 20_000 }).toBe(true);
+  expect((await detail(page, id)).exit_code).toBe(0);
+  expect((await page.request.get(`/api/v1/tasks/${id}/logs/download`)).status()).toBe(410);
+  await page.reload();
+  const row = page.locator(".task-item").filter({ hasText: name });
+  await row.locator(".task-row").click();
+  await expect(row.getByText("日志已清理", { exact: true })).toBeVisible();
+  await expect(row.locator(".log-reclaimed svg")).toBeVisible();
+  await page.locator("#nav-terminal").click();
+  await page.getByRole("button", { name, exact: true }).click();
+  await expect(page.locator(".terminal-page").getByText("日志已清理", { exact: true })).toBeVisible();
+  await expect(page.locator(".terminal-page .xterm")).toHaveCount(0);
+});
 
 for (const repeat of [0, 1]) {
   test(`dense archive reaches its first output without a scrollback gap ${repeat}`, async ({ page }) => {

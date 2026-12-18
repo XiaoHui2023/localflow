@@ -30,7 +30,7 @@ from fastapi import (
     WebSocketDisconnect,
     status,
 )
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -44,7 +44,7 @@ from .paths import initialize_state_root, state_instance_id
 from .plugins import PluginRegistry
 from .service import TaskService
 from .settings import Settings, initialize_config_root, load_settings
-from .storage import Store
+from .storage import HistoryCapacityError, Store
 from .time_service import TimeService
 from .variables import VariableError, VariableResolver
 from .watcher import DirectoryWatcher
@@ -141,6 +141,10 @@ def _detail(task: TaskRecord, root: Path) -> dict[str, Any]:
         )
         for invocation in task.custom.get("_source_invocations", [])
     ]
+    if task.log_reclaimed:
+        value.update(log_path=None, log_size=0, log_updated_at=None,
+                     output_integrity={"complete": False, "reason": "reclaimed"})
+        return value
     log_path = root / "logs" / task.id / "output.log"
     value["log_path"] = str(log_path)
     value["output_integrity"] = output_integrity(log_path)
@@ -336,6 +340,13 @@ def create_app(
         openapi_url=None,
     )
     inline_script_hashes: tuple[str, ...] = ()
+
+    @app.exception_handler(HistoryCapacityError)
+    async def history_capacity_error(_request: Request, _error: HistoryCapacityError):
+        return JSONResponse(
+            status_code=507,
+            content={"detail": "任务历史库可用空间不足，请检查磁盘空间及 logging.database_mb 配置。"},
+        )
 
     @app.middleware("http")
     async def prevent_stale_operator_pages(request: Request, call_next):
@@ -651,9 +662,11 @@ def create_app(
         if await can_read(request) == "summary":
             raise HTTPException(403, "logs require full read access")
         try:
-            tasks.store.get_task(task_id)
+            record = tasks.store.get_task(task_id)
         except KeyError:
             raise HTTPException(404, "task not found") from None
+        if record.log_reclaimed:
+            raise HTTPException(410, "日志已清理")
         path = state_root / "logs" / task_id / "output.log"
         if not path.is_file():
             raise HTTPException(404, "stored output is unavailable")
@@ -1378,7 +1391,9 @@ def create_app(
             end_offset = max(offset, int(end_value)) if end_value is not None else None
             if websocket.query_params.get("window") == "rows":
                 path = state_root / "logs" / task_id / "output.log"
-                size = path.stat().st_size if path.exists() else 0
+                size = 0
+                with suppress(FileNotFoundError):
+                    size = path.stat().st_size
                 bounds = await asyncio.to_thread(
                     tasks.terminal_window, task_id, offset, end_offset if end_offset is not None else size,
                     int(websocket.query_params.get("columns", "80")),
@@ -1391,6 +1406,9 @@ def create_app(
                 await websocket.send_json({"type": "window", **bounds})
         except ValueError:
             await websocket.close(code=4400)
+            return
+        except KeyError:
+            await websocket.close(code=4404)
             return
         awaiting_ack = False
         caught_up = False

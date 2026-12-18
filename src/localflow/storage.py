@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -20,6 +21,11 @@ from .models import (
     TaskStatus,
 )
 from .variables import VariableResolver
+
+logger = logging.getLogger(__name__)
+TERMINAL_LOGS = """ended_at IS NOT NULL
+    AND state IN ('succeeded','failed','cancelled','lost')"""
+ACTIVE_TASKS = "state IN ('queued','starting','running','stopping')"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -66,6 +72,10 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+class HistoryCapacityError(RuntimeError):
+    """Admission would leave too little space to record existing task results."""
+
+
 class Store:
     def __init__(
         self,
@@ -79,8 +89,9 @@ class Store:
         self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
-        page_size = int(self._db.execute("PRAGMA page_size").fetchone()[0])
-        self._db.execute(f"PRAGMA max_page_count={max(database_max_bytes // page_size, 1)}")
+        self._page_size = int(self._db.execute("PRAGMA page_size").fetchone()[0])
+        self._history_page_limit = max(database_max_bytes // self._page_size, 1)
+        self._history_capacity_warning = False
         self._db.execute(f"PRAGMA journal_size_limit={max(wal_max_bytes, 0)}")
         self._db.execute("PRAGMA foreign_keys=ON")
         self._db.execute("PRAGMA busy_timeout=5000")
@@ -95,10 +106,15 @@ class Store:
             "status_tone": "TEXT NOT NULL DEFAULT 'neutral'",
             "status_finished": "INTEGER NOT NULL DEFAULT 0",
             "stop_json": "TEXT",
+            "log_cleanup": "TEXT",
         }
         for column, declaration in migrations.items():
             if column not in columns:
                 self._db.execute(f"ALTER TABLE tasks ADD COLUMN {column} {declaration}")
+        self._db.execute(
+            f"""CREATE INDEX IF NOT EXISTS tasks_retained_logs ON tasks(ended_at, id)
+            WHERE {TERMINAL_LOGS} AND (log_cleanup IS NULL OR log_cleanup='pending')"""
+        )
         batch_columns = {row[1] for row in self._db.execute("PRAGMA table_info(batches)")}
         if "configuration_path" not in batch_columns:
             self._db.execute("ALTER TABLE batches ADD COLUMN configuration_path TEXT")
@@ -118,9 +134,25 @@ class Store:
             "CREATE INDEX IF NOT EXISTS batch_tasks_by_task ON batch_tasks(task_id)"
         )
         self._migrate_legacy_runtime_seeds()
+        # Allow schema upgrades even when an existing database is at its old cap.
+        self._db.execute(f"PRAGMA max_page_count={self._history_page_limit}")
 
     def close(self) -> None:
         self._db.close()
+
+    def _check_history_capacity_locked(self) -> None:
+        pages = self._db.execute("PRAGMA page_count").fetchone()[0]
+        reusable = self._db.execute("PRAGMA freelist_count").fetchone()[0]
+        pending = self._db.execute(f"SELECT COUNT(*) FROM tasks WHERE {ACTIVE_TASKS}").fetchone()[0]
+        # Keep room for terminal state, result fields and events of accepted jobs.
+        base_reserve = max(self._history_page_limit // 20, 1024 * 1024 // self._page_size)
+        free_pages = self._history_page_limit - pages + reusable
+        reserve = base_reserve + pending * 8
+        if free_pages < reserve * 2 and not self._history_capacity_warning:
+            logger.warning("LocalFlow history database is approaching logging.database_mb")
+        self._history_capacity_warning = free_pages < reserve * 2
+        if free_pages < reserve:
+            raise HistoryCapacityError
 
     def _allocate_deferred_locked(self, source: str, namespace: str) -> int:
         metadata_key = f"deferred:{source}:{namespace}"
@@ -228,9 +260,13 @@ class Store:
                     values,
                 )
                 self._add_event_locked(task_id, "task.queued", {"state": "queued"})
+                self._check_history_capacity_locked()
                 self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
+            except BaseException as exc:
+                if self._db.in_transaction:
+                    self._db.execute("ROLLBACK")
+                if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+                    raise HistoryCapacityError from exc
                 raise
         return self.get_task(task_id)
 
@@ -320,10 +356,13 @@ class Store:
                         VALUES(?,?,?,?,?)""",
                         (actor, route, key, json.dumps(response), created_at),
                     )
+                self._check_history_capacity_locked()
                 self._db.execute("COMMIT")
-            except BaseException:
+            except BaseException as exc:
                 if self._db.in_transaction:
                     self._db.execute("ROLLBACK")
+                if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+                    raise HistoryCapacityError from exc
                 raise
             return [self._get_task_locked(task_id) for task_id, _ in tasks], None
 
@@ -628,67 +667,31 @@ class Store:
                 (strategy.model_dump_json(), task_id),
             )
 
-    def terminal_task_ids_before(self, ended_before: str) -> list[str]:
-        rows = self._db.execute(
-            """SELECT id FROM tasks WHERE ended_at IS NOT NULL AND ended_at < ?
-            AND state IN ('succeeded','failed','cancelled','lost')""",
-            (ended_before,),
-        )
-        return [str(row[0]) for row in rows]
-
-    def terminal_task_ids_oldest(self) -> list[str]:
-        rows = self._db.execute(
-            """SELECT id FROM tasks WHERE ended_at IS NOT NULL
-            AND state IN ('succeeded','failed','cancelled','lost')
-            ORDER BY ended_at ASC, id ASC"""
-        )
-        return [str(row[0]) for row in rows]
-
-    def set_log_size(self, task_id: str, size: int) -> None:
+    def retained_terminal_logs(self) -> list[tuple[str, str, str | None]]:
         with self._lock:
-            self._db.execute("UPDATE tasks SET log_size=? WHERE id=?", (max(size, 0), task_id))
+            return [tuple(row) for row in self._db.execute(
+                f"""SELECT id,ended_at,log_cleanup FROM tasks WHERE {TERMINAL_LOGS}
+                AND (log_cleanup IS NULL OR log_cleanup='pending')
+                ORDER BY ended_at, id"""
+            )]
 
-    def purge_retention(
-        self, *, tasks_before: str, events_before: str, idempotency_before: str
-    ) -> list[str]:
-        task_ids = self.terminal_task_ids_before(tasks_before)
+    def update_log_cleanup(self, task_id: str, state: str) -> None:
         with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                if task_ids:
-                    self._delete_tasks(task_ids)
-                self._db.execute("DELETE FROM events WHERE at < ?", (events_before,))
-                self._db.execute(
-                    "DELETE FROM idempotency WHERE created_at < ?", (idempotency_before,)
-                )
-                self._db.execute("COMMIT")
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
-        return task_ids
+            self._db.execute(
+                f"""UPDATE tasks SET log_cleanup=?,
+                log_size=CASE WHEN ? IN ('reclaimed','absent') THEN 0 ELSE log_size END
+                WHERE id=? AND {TERMINAL_LOGS}""",
+                (state, state, task_id),
+            )
 
-    def _delete_tasks(self, task_ids: list[str]) -> None:
-        marks = ",".join("?" for _ in task_ids)
-        for table in ("acknowledgements", "batch_tasks", "events"):
-            self._db.execute(f"DELETE FROM {table} WHERE task_id IN ({marks})", task_ids)
-        self._db.execute(f"DELETE FROM tasks WHERE id IN ({marks})", task_ids)
-        self._db.execute("DELETE FROM batches WHERE id NOT IN (SELECT DISTINCT batch_id FROM batch_tasks)")
-
-    def purge_terminal_task(self, task_id: str) -> bool:
-        """Evict task metadata and output as one retention decision."""
+    def expire_transient_records(self, before: str) -> None:
         with self._lock:
-            self._db.execute("BEGIN IMMEDIATE")
-            try:
-                task = self.get_task(task_id)
-                if task.state not in TERMINAL_STATES:
-                    self._db.execute("ROLLBACK")
-                    return False
-                self._delete_tasks([task_id])
-                self._db.execute("COMMIT")
-                return True
-            except BaseException:
-                self._db.execute("ROLLBACK")
-                raise
+            self._db.execute(
+                """DELETE FROM events WHERE at < ? AND task_id IS NULL
+                AND kind IN ('config.changed','config.deleted','config.invalid','plugins.changed')""",
+                (before,),
+            )
+            self._db.execute("DELETE FROM idempotency WHERE created_at < ?", (before,))
 
     @staticmethod
     def _display_status(
@@ -772,6 +775,7 @@ class Store:
             blocked_by=json.loads(row["blocked_by_json"]),
             blocked_keys=json.loads(row["blocked_keys_json"]),
             log_size=row["log_size"],
+            log_reclaimed=row["log_cleanup"] == "reclaimed",
             started_monotonic=row["started_monotonic"],
             elapsed_seconds=row["elapsed_seconds"],
             status=status,

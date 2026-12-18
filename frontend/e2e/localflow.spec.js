@@ -23,22 +23,21 @@ function sha256(file, normalizeText = false) {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
-function finalizeBrowserReceipt() {
+async function updateBrowserReceipt(update) {
   const receiptPath = path.join(evidence, "browser-receipt.json");
-  const receipt = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
-  receipt.completed_at = new Date().toISOString();
-  receipt.screenshots = Object.fromEntries(
-    fs
-      .readdirSync(evidence)
-      .filter(
-        (name) =>
-          name.endsWith(".png") &&
-          (name.startsWith("admin-") || name.startsWith("anonymous-")),
-      )
-      .sort()
-      .map((name) => [name, sha256(path.join(evidence, name))]),
-  );
-  fs.writeFileSync(receiptPath, JSON.stringify(receipt, null, 2));
+  // A background scanner can briefly hold the evidence file on Windows.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const receipt = JSON.parse(await fs.promises.readFile(receiptPath, "utf8"));
+      update(receipt);
+      await fs.promises.writeFile(receiptPath, JSON.stringify(receipt, null, 2));
+      return;
+    } catch (error) {
+      if (process.platform !== "win32" || attempt >= 4 ||
+          error.path !== receiptPath || !["UNKNOWN", "EBUSY", "EPERM"].includes(error.code)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+    }
+  }
 }
 
 async function browserApi(page, endpoint, options = {}) {
@@ -385,6 +384,7 @@ async function runAcceptance(page) {
   await expect(unavailablePath).toHaveAttribute("aria-label", "路径不存在");
   await assertTooltipInteraction(page, unavailablePath, "找不到 Case 目录");
   // Escape leaves the pointer parked on the trigger; the oracle must re-enter.
+  await page.mouse.move(0, 0);
   await unavailablePath.hover();
   await expect(page.getByRole("tooltip").filter({ hasText: "找不到 Case 目录" })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -2105,7 +2105,15 @@ test("common configurations use complete paths and preserve context", async ({
   await expect(
     page.getByRole("tab", { name: "常用", exact: true }),
   ).not.toBeVisible();
-  finalizeBrowserReceipt();
+  await updateBrowserReceipt((receipt) => {
+    receipt.completed_at = new Date().toISOString();
+    receipt.screenshots = Object.fromEntries(
+      fs.readdirSync(evidence)
+        .filter((name) => /^(admin|anonymous)-.*\.png$/.test(name))
+        .sort()
+        .map((name) => [name, sha256(path.join(evidence, name))]),
+    );
+  });
 });
 
 test("terminal to task navigation preserves the workbench within a paint budget", async ({
@@ -2137,15 +2145,14 @@ test("terminal to task navigation preserves the workbench within a paint budget"
   const treeAfter = await page.locator(".tree-host").boundingBox();
   expect(Math.abs(treeAfter.width - treeBefore.width)).toBeLessThanOrEqual(1);
   expect(Math.abs(treeAfter.height - treeBefore.height)).toBeLessThanOrEqual(1);
-  const receiptPath = path.join(evidence, "browser-receipt.json");
-  const receipt = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
-  receipt.interaction_metrics = {
-    ...(receipt.interaction_metrics || {}),
-    terminal_to_tasks_next_paint_ms: Number(duration.toFixed(3)),
-  };
-  if (!receipt.assertions.includes("task-route-next-paint"))
-    receipt.assertions.push("task-route-next-paint");
-  fs.writeFileSync(receiptPath, JSON.stringify(receipt, null, 2));
+  await updateBrowserReceipt((receipt) => {
+    receipt.interaction_metrics = {
+      ...(receipt.interaction_metrics || {}),
+      terminal_to_tasks_next_paint_ms: Number(duration.toFixed(3)),
+    };
+    if (!receipt.assertions.includes("task-route-next-paint"))
+      receipt.assertions.push("task-route-next-paint");
+  });
 });
 
 test("a sourced task shows every frozen source path in task details", async ({ page }) => {
@@ -2187,13 +2194,12 @@ test("a sourced task shows every frozen source path in task details", async ({ p
   await expect.poll(async () => (await browserApi(page, `/tasks/${created.task_id}`)).state).toMatch(
     /^(failed|succeeded)$/,
   );
-  const receiptPath = path.join(evidence, "browser-receipt.json");
-  const receipt = JSON.parse(fs.readFileSync(receiptPath, "utf8"));
-  if (!receipt.assertions.includes("task-source-detail"))
-    receipt.assertions.push("task-source-detail");
-  if (!receipt.assertions.includes("task-source-path-list"))
-    receipt.assertions.push("task-source-path-list");
-  fs.writeFileSync(receiptPath, JSON.stringify(receipt, null, 2));
+  await updateBrowserReceipt((receipt) => {
+    if (!receipt.assertions.includes("task-source-detail"))
+      receipt.assertions.push("task-source-detail");
+    if (!receipt.assertions.includes("task-source-path-list"))
+      receipt.assertions.push("task-source-path-list");
+  });
 });
 
 test("terminal opens a large archive at its newest continuous window", async ({

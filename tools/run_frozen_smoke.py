@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -162,7 +163,8 @@ def main() -> None:
         config = root / "config.yaml"
         config.write_text(
             "server:\n  bind: 127.0.0.1\n  port: 0\n"
-            "execution:\n  backend: subprocess\n  max_concurrency: 2\n",
+            "execution:\n  backend: subprocess\n  max_concurrency: 2\n"
+            "retention:\n  cleanup_interval_seconds: 10\n",
             encoding="utf-8",
         )
 
@@ -262,6 +264,28 @@ def main() -> None:
                 raise RuntimeError("relative task output did not use the configured working directory")
             if (root / "frozen-cwd").exists():
                 raise RuntimeError("relative task output escaped into the LocalFlow root")
+
+            with sqlite3.connect(state_root / "runtime" / "localflow.db") as database:
+                database.execute(
+                    "UPDATE tasks SET ended_at=? WHERE id=?", ("2000-01-01T00:00:00+00:00", task_id)
+                )
+
+            def reclaimed():
+                task = completed()
+                return task if task and task.get("log_reclaimed") else None
+
+            retained = wait_for(reclaimed, 20, "frozen task log was not reclaimed")
+            if retained["exit_code"] != 0 or retained["log_size"] != 0:
+                raise RuntimeError("frozen task result was lost when reclaiming output")
+            if (state_root / "logs" / task_id / "output.log").exists():
+                raise RuntimeError("frozen task log was marked reclaimed but remains on disk")
+            try:
+                request(opener, endpoint + f"/api/v1/tasks/{task_id}/logs/download")
+            except urllib.error.HTTPError as exc:
+                if exc.code != 410:
+                    raise
+            else:
+                raise RuntimeError("frozen task offered a reclaimed log for download")
 
             make_project = isolated / "external-make-project"
             make_project.mkdir()
