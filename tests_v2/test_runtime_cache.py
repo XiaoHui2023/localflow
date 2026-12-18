@@ -112,4 +112,9 @@ def test_control_socket_fallback_is_independent_of_loader_tmpdir(tmp_path, monke
     first = control_socket_path(tmp_path / "state", "task")
     monkeypatch.setenv("TMPDIR", str(tmp_path / "second-loader"))
     assert control_socket_path(tmp_path / "state", "task") == first
-    assert first.parent == tmp_path / "home/.cache/localflow/ipc"
+    expected = tmp_path / "home/.cache/localflow/ipc"
+    if len(os.fsencode(expected / first.name)) < 108:
+        assert first.parent == expected
+    else:
+        assert first.parent == Path("/tmp") / f"localflow-ipc-{os.getuid()}"
+    assert len(os.fsencode(first)) < 108
