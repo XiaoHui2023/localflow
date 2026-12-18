@@ -29,11 +29,15 @@ from .models import (
 )
 from .settings import LoggingSettings, RetentionSettings
 from .storage import Store
-from .task_environment import cleanup_environment_probes
+from .task_environment import TaskEnvironment, TaskEnvironmentError, cleanup_environment_probes
 from .terminal_windows import terminal_window
 
 logger = logging.getLogger(__name__)
 TASK_PAGE_SIZE = 10_000
+
+
+class ServiceStoppingError(RuntimeError):
+    pass
 
 
 def _now() -> str:
@@ -61,6 +65,7 @@ class TaskService:
         logging_settings: LoggingSettings | None = None,
         result_evaluator=None,
         working_root: Path | None = None,
+        environment: TaskEnvironment | None = None,
     ) -> None:
         self.root, self.store, self.executor = root, store, executor
         self.working_root = (working_root or root).resolve()
@@ -72,6 +77,7 @@ class TaskService:
         self._interrupt_advances: dict[str, asyncio.Event] = {}
         self._wake = asyncio.Event()
         self._stopping = False
+        self.environment = environment
         self._on_terminal = on_terminal
         self.retention = retention or RetentionSettings()
         self.logging_settings = logging_settings or LoggingSettings()
@@ -99,6 +105,7 @@ class TaskService:
             cursor = (tail.created_at.isoformat(), tail.id)
 
     def submit(self, draft: TaskCreate) -> TaskRecord:
+        self._require_submission_ready()
         draft = self._prepare_draft(draft)
         record = self.store.create_task(new_id(), draft)
         self._log_lifecycle(
@@ -120,6 +127,7 @@ class TaskService:
         drafts: list[TaskCreate],
         idempotency: tuple[str, str, str] | None = None,
     ) -> tuple[str, list[TaskRecord]]:
+        self._require_submission_ready()
         drafts = [self._prepare_draft(draft) for draft in drafts]
         batch_id = new_id()
         task_drafts = [(new_id(), draft) for draft in drafts]
@@ -202,9 +210,18 @@ class TaskService:
         self.maintain()
         self._scheduler = asyncio.create_task(self._loop(), name="localflow-scheduler")
 
-    async def stop(self) -> None:
+    def begin_shutdown(self) -> None:
         self._stopping = True
         self._wake.set()
+
+    def _require_submission_ready(self) -> None:
+        if self._stopping:
+            raise ServiceStoppingError
+        if self.environment is not None and self.environment.error is not None:
+            raise TaskEnvironmentError(self.environment.error)
+
+    async def stop(self) -> None:
+        self.begin_shutdown()
         if self._scheduler:
             await self._scheduler
         starters = list(self._starters.values())
@@ -222,15 +239,13 @@ class TaskService:
         # snapshot.  A task already handed to systemd-run must finish that
         # ownership transfer before cleanup starts; otherwise its unit could
         # appear after the final cgroup check.
-        self._stopping = True
-        self._wake.set()
+        self.begin_shutdown()
         if self._scheduler:
             await self._scheduler
         starters = list(self._starters.values())
         if starters:
             await asyncio.gather(*starters, return_exceptions=True)
         active_states = [
-            TaskState.QUEUED,
             TaskState.STARTING,
             TaskState.RUNNING,
             TaskState.STOPPING,
@@ -238,7 +253,12 @@ class TaskService:
         # Drain in pages. A controller can have substantially more queued
         # records than running slots, and shutdown must not strand records
         # beyond the first storage page.
-        interruptible_states = [TaskState.QUEUED, TaskState.STARTING, TaskState.RUNNING]
+        interruptible_states = [TaskState.STARTING, TaskState.RUNNING]
+        # A degraded start never owned queued work. Preserve it while the
+        # administrator restarts with a repaired login environment.
+        if self.environment is None or self.environment.error is None:
+            active_states.insert(0, TaskState.QUEUED)
+            interruptible_states.insert(0, TaskState.QUEUED)
         while True:
             batch = self.store.list_tasks(
                 states=interruptible_states, limit=10_000, ascending=True
@@ -445,6 +465,8 @@ class TaskService:
         return pending
 
     async def _schedule(self) -> None:
+        if self._stopping or (self.environment is not None and self.environment.error is not None):
+            return
         active = self._all_tasks(["starting", "running", "stopping"], include_configuration=True)
         capacity = self.max_concurrency
         configuration_tasks: dict[tuple[str, tuple[str, ...]], list[str]] = {}

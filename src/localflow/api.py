@@ -18,7 +18,6 @@ from typing import Annotated, Any, Literal
 
 import yaml
 from fastapi import (
-    BackgroundTasks,
     Depends,
     FastAPI,
     Header,
@@ -42,9 +41,10 @@ from .log_files import output_integrity
 from .models import BatchCreate, RunCreate, TaskCreate, TaskDraft, TaskRecord, command_for_log
 from .paths import initialize_state_root, state_instance_id
 from .plugins import PluginRegistry
-from .service import TaskService
+from .service import ServiceStoppingError, TaskService
 from .settings import Settings, initialize_config_root, load_settings
 from .storage import HistoryCapacityError, Store
+from .task_environment import TaskEnvironment, TaskEnvironmentError
 from .time_service import TimeService
 from .variables import VariableError, VariableResolver
 from .watcher import DirectoryWatcher
@@ -292,16 +292,19 @@ def create_app(
         use_systemd, reason = systemd_user_manager_available()
         if not use_systemd:
             logger.warning("systemd unavailable; using subprocess backend reason=%s", reason)
+    environment = TaskEnvironment()
     executor = (
         SystemdExecutor(
             state_root,
             task_log_max_bytes=settings.logging.task_file_mb * 1024 * 1024,
             keep_free_bytes=settings.logging.keep_free_mb * 1024 * 1024,
+            environment=environment,
         )
         if use_systemd
         else SubprocessExecutor(
             task_log_max_bytes=settings.logging.task_file_mb * 1024 * 1024,
             keep_free_bytes=settings.logging.keep_free_mb * 1024 * 1024,
+            environment=environment,
         )
     )
     tasks = TaskService(
@@ -314,6 +317,7 @@ def create_app(
         settings.logging,
         plugins.evaluate_result,
         working_root=root,
+        environment=environment,
     )
     watcher = DirectoryWatcher(root, store, config, plugins)
     time_service = TimeService(store, settings.time.privileged_helper)
@@ -322,14 +326,24 @@ def create_app(
     async def lifespan(_app: FastAPI):
         watcher_task = asyncio.create_task(watcher.run(), name="localflow-file-watcher")
         if start_scheduler:
+            try:
+                await environment.get(state_root)
+            except TaskEnvironmentError as exc:
+                logger.error("Task login environment unavailable at startup: %s", exc)
             await tasks.start()
-        yield
-        watcher.stop()
-        await watcher_task
-        if start_scheduler:
-            await tasks.shutdown_all()
-            await tasks.stop()
-        store.close()
+        try:
+            yield
+        finally:
+            watcher.stop()
+            try:
+                await watcher_task
+            finally:
+                try:
+                    if start_scheduler:
+                        await tasks.shutdown_all()
+                        await tasks.stop()
+                finally:
+                    store.close()
 
     app = FastAPI(
         title="LocalFlow",
@@ -348,6 +362,14 @@ def create_app(
             content={"detail": "任务历史库可用空间不足，请检查磁盘空间及 logging.database_mb 配置。"},
         )
 
+    @app.exception_handler(TaskEnvironmentError)
+    async def task_environment_error(_request: Request, error: TaskEnvironmentError):
+        return JSONResponse(status_code=503, content={"detail": f"任务登录环境不可用：{error}"})
+
+    @app.exception_handler(ServiceStoppingError)
+    async def service_stopping_error(_request: Request, _error: ServiceStoppingError):
+        return JSONResponse(status_code=503, content={"detail": "LocalFlow 正在退出"})
+
     @app.middleware("http")
     async def prevent_stale_operator_pages(request: Request, call_next):
         response = await call_next(request)
@@ -359,11 +381,16 @@ def create_app(
     app.state.auth, app.state.config, app.state.plugins = auth, config, plugins
     app.state.watcher = watcher
     app.state.time_service = time_service
-    app.state.shutdown_requested = False
     # Uvicorn waits for streaming responses and WebSockets to finish before it
     # enters lifespan shutdown.  Give those connections an application-owned
     # wake-up signal so an open browser cannot deadlock controller exit.
     app.state.shutdown_event = asyncio.Event()
+
+    def begin_shutdown() -> None:
+        tasks.begin_shutdown()
+        app.state.shutdown_event.set()
+
+    app.state.begin_shutdown = begin_shutdown
 
     def session_cookie_domain(request: Request) -> str | None:
         domain = settings.server.session_cookie_domain
@@ -490,6 +517,7 @@ def create_app(
             "configured_max_concurrency": settings.execution.max_concurrency,
             "anonymous_access": settings.server.anonymous_access,
             "time": time_service.status(),
+            **({"task_environment_error": environment.error} if role == "admin" else {}),
         }
 
     @app.post("/api/v1/system/time-adjustments")
@@ -501,18 +529,16 @@ def create_app(
 
     @app.post("/api/v1/system/shutdown", status_code=202)
     async def shutdown(
-        background_tasks: BackgroundTasks,
         _actor: str = Depends(require_admin),
     ):
         if request_shutdown is None:
             raise HTTPException(503, "controller shutdown is unavailable")
-        if not app.state.shutdown_requested:
-            app.state.shutdown_requested = True
-            app.state.shutdown_event.set()
+        if not app.state.shutdown_event.is_set():
+            # Uvicorn drains in-flight responses. Commit stop intent inside
+            # the authenticated request, before any response delivery can fail.
+            request_shutdown()
+            begin_shutdown()
             logger.info("LocalFlow shutdown requested by administrator")
-            # Background tasks run after the response has been sent, so the
-            # browser receives an honest acceptance before Uvicorn exits.
-            background_tasks.add_task(request_shutdown)
         return {"status": "stopping"}
 
     @app.post("/api/v1/variables/resolve")

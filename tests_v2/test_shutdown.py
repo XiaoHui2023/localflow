@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import http.client
 import json
 import socket
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import uvicorn
@@ -48,6 +50,11 @@ def test_shutdown_is_admin_only_and_invokes_controller_once(root: Path) -> None:
         headers = _login(client, root)
         accepted = client.post("/api/v1/system/shutdown", headers=headers)
         repeated = client.post("/api/v1/system/shutdown", headers=headers)
+        rejected = client.post("/api/v1/tasks", headers=headers, json={
+            "name": "late task", "command": ["echo"], "working_directory": str(root),
+        })
+        assert rejected.status_code == 503
+        assert client.get("/api/v1/tasks").json()["items"] == []
 
     assert accepted.status_code == 202
     assert accepted.json() == {"status": "stopping"}
@@ -64,6 +71,64 @@ def test_shutdown_fails_closed_without_controller_owner(root: Path) -> None:
         )
     assert response.status_code == 503
     assert response.json()["detail"] == "controller shutdown is unavailable"
+
+
+def test_shutdown_intent_survives_failure_to_deliver_http_response(root: Path) -> None:
+    requests: list[str] = []
+    app = create_app(root, settings=_settings(), start_scheduler=False,
+                     request_shutdown=lambda: requests.append("shutdown"))
+    with TestClient(app) as client:
+        headers = _login(client, root)
+        headers["Cookie"] = f"localflow_session={client.cookies['localflow_session']}"
+
+        async def deliver():
+            scope = {
+                "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
+                "http_version": "1.1", "method": "POST", "scheme": "http",
+                "path": "/api/v1/system/shutdown", "query_string": b"",
+                "headers": [(b"host", b"testserver"), *[
+                    (key.lower().encode(), value.encode()) for key, value in headers.items()
+                ]],
+                "server": ("testserver", 80), "client": ("127.0.0.1", 1234),
+            }
+
+            async def receive():
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def send(message):
+                assert message["type"] == "http.response.start"
+                assert message["status"] == 202
+                raise BrokenPipeError("client disconnected before receiving response")
+
+            with suppress(BrokenPipeError):
+                await app(scope, receive, send)
+
+        asyncio.run(deliver())
+        assert requests == ["shutdown"]
+        assert client.post("/api/v1/system/shutdown", headers=headers).status_code == 202
+        assert requests == ["shutdown"]
+
+
+def test_startup_environment_failure_is_visible_and_blocks_submission(root: Path, monkeypatch) -> None:
+    def invalid_controller_environment():
+        raise RuntimeError("fixture login environment is invalid")
+
+    monkeypatch.setattr("localflow.task_environment.controller_environment", invalid_controller_environment)
+    app = create_app(root, settings=_settings())
+    with TestClient(app) as client:
+        assert "task_environment_error" not in client.get("/api/v1/system/status").json()
+        headers = _login(client, root)
+        detail = client.get("/api/v1/system/status").json()["task_environment_error"]
+        assert "fixture login environment is invalid" in detail
+        direct = client.post("/api/v1/tasks", headers=headers, json={
+            "name": "blocked", "command": ["echo"], "working_directory": str(root),
+        })
+        configured = client.post("/api/v1/config/files/command/hello-world.yaml/runs",
+                                 headers=headers, json={"inputs": {}})
+        for response in (direct, configured):
+            assert response.status_code == 503
+            assert detail in response.json()["detail"]
+        assert client.get("/api/v1/tasks").json()["items"] == []
 
 
 def test_web_shutdown_closes_open_terminal_socket(root: Path) -> None:

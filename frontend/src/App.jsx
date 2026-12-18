@@ -1793,7 +1793,7 @@ function readFavoriteConfigs() {
   }
 }
 
-function Config({ theme, explorerView, onExplorerViewChange, paused = false }) {
+function Config({ theme, explorerView, onExplorerViewChange, paused = false, environmentError }) {
   const filePathRef = useRef();
   const inspectionControllerRef = useRef();
   const diagnosisControllerRef = useRef();
@@ -2188,6 +2188,7 @@ function Config({ theme, explorerView, onExplorerViewChange, paused = false }) {
     (item) => item.name === effectiveConfig?.plugin,
   );
   const runDisabled =
+    Boolean(environmentError) ||
     dirtyPaths.has(file?.path) ||
     !effectiveConfig?.run_diagnosis?.runnable ||
     selectedPlugin?.fields.some(
@@ -2647,6 +2648,12 @@ function Config({ theme, explorerView, onExplorerViewChange, paused = false }) {
         )}
       </aside>
       <section className="config-workbench">
+        {environmentError && (
+          <p className="notice" role="alert">
+            任务登录环境不可用。请检查运行 LocalFlow 的账号的登录 Shell 配置，修正后重启。
+            <br />{environmentError}
+          </p>
+        )}
         {notice && (
           <p className="notice" role="status">
             {notice}
@@ -3375,6 +3382,7 @@ export default function App() {
                     explorerView={configSourceView}
                     onExplorerViewChange={setConfigSourceView}
                     paused={shutdownAccepted}
+                    environmentError={status?.task_environment_error}
                   />
                 </aside>
               )}

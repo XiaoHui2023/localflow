@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -424,19 +425,27 @@ def main() -> None:
             )
             service_log_root = state_root / "logs" / "service"
             shutil.rmtree(service_log_root)
-            shutdown_status, shutdown_body = request(
-                opener,
-                endpoint + "/api/v1/system/shutdown",
-                "POST",
-                headers=headers,
-            )
-            if shutdown_status != 202 or json.loads(shutdown_body) != {"status": "stopping"}:
-                raise RuntimeError("administrator shutdown endpoint was not accepted")
-            wait_for(
-                lambda: not Path(f"/proc/{controller_pid}").exists(),
-                90,
-                "controller PID remained after explicit shutdown",
-            )
+            # Preserve the client event stream through the process-exit assertion.
+            with opener.open(endpoint + "/api/v1/events", timeout=5) as events:
+                if events.status != 200 or events.headers.get_content_type() != "text/event-stream":
+                    raise RuntimeError("shutdown test could not establish the event stream")
+                shutdown_status, shutdown_body = request(
+                    opener, endpoint + "/api/v1/system/shutdown", "POST", headers=headers,
+                )
+                if shutdown_status != 202 or json.loads(shutdown_body) != {"status": "stopping"}:
+                    raise RuntimeError("administrator shutdown endpoint was not accepted")
+                wait_for(
+                    lambda: not Path(f"/proc/{controller_pid}").exists(), 90,
+                    "controller PID remained with an open event stream",
+                )
+            address = urllib.parse.urlsplit(endpoint)
+            try:
+                connection = socket.create_connection((address.hostname, address.port), timeout=1)
+            except ConnectionRefusedError:
+                pass
+            else:
+                connection.close()
+                raise RuntimeError("controller listener remained reachable after shutdown")
             if process.poll() is None:
                 process.wait(timeout=5)
             stopped_explicitly = True

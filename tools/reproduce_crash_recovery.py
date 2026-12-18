@@ -56,8 +56,7 @@ class Instance:
         with self.opener.open(request, timeout=3) as response:
             return json.load(response)
 
-    def launch(self):
-        previous = self.pid
+    def launch(self, *, wait=True):
         self.headers = {}
         log = (self.root / f"controller-{time.time_ns()}.log").open("wb")
         try:
@@ -67,7 +66,11 @@ class Instance:
             )
         finally:
             log.close()
+        if wait:
+            self.wait_ready()
 
+    def wait_ready(self):
+        previous = self.pid
         def ready():
             if self.process.poll() is not None:
                 raise RuntimeError("controller exited during recovery")

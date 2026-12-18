@@ -105,6 +105,6 @@ async def test_resolution_failure_is_cached_instead_of_silent_fallback(tmp_path,
     monkeypatch.setattr(TaskEnvironment, "_resolve", fail)
     owner = TaskEnvironment()
     for _ in range(2):
-        with pytest.raises(RuntimeError, match="shell exited 2.*restart LocalFlow"):
+        with pytest.raises(RuntimeError, match="login environment preparation failed: shell exited 2"):
             await owner.get(tmp_path)
     assert len(calls) == 1

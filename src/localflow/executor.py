@@ -68,7 +68,8 @@ class SubprocessExecutor:
     """Pipe executor with durable Linux task-family ownership."""
 
     def __init__(
-        self, task_log_max_bytes: int = 0, keep_free_bytes: int = 0
+        self, task_log_max_bytes: int = 0, keep_free_bytes: int = 0,
+        *, environment: TaskEnvironment | None = None,
     ) -> None:
         self._processes: dict[str, asyncio.subprocess.Process] = {}
         self._pumps: dict[str, asyncio.Task[None]] = {}
@@ -76,7 +77,7 @@ class SubprocessExecutor:
         self._owners: dict[str, tempfile.TemporaryDirectory] = {}
         self.task_log_max_bytes = task_log_max_bytes
         self.keep_free_bytes = keep_free_bytes
-        self._environment = TaskEnvironment()
+        self._environment = environment if environment is not None else TaskEnvironment()
 
     async def start(self, task: TaskRecord, log_path: Path) -> StartResult:
         workdir = Path(task.working_directory)
@@ -276,11 +277,12 @@ class SystemdExecutor:
         root: Path,
         task_log_max_bytes: int = 0,
         keep_free_bytes: int = 0,
+        *, environment: TaskEnvironment | None = None,
     ) -> None:
         self.root = root
         self.task_log_max_bytes = task_log_max_bytes
         self.keep_free_bytes = keep_free_bytes
-        self._environment = TaskEnvironment()
+        self._environment = environment if environment is not None else TaskEnvironment()
         self._version: int | None = None
         self._version_lock = asyncio.Lock()
 

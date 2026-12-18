@@ -9,6 +9,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import urllib.error
 from pathlib import Path
 
 from reproduce_crash_recovery import Instance, until
@@ -36,7 +37,7 @@ def manager_environment():
     return subprocess.check_output(["systemctl", "--user", "show-environment"], text=True).splitlines()
 
 
-def launch(instance, home, marker, shell="/bin/csh"):
+def launch(instance, home, marker, shell="/bin/csh", *, wait=True):
     saved = dict(os.environ)
     scratch = instance.root / "scratch"
     scratch.mkdir(exist_ok=True)
@@ -44,7 +45,7 @@ def launch(instance, home, marker, shell="/bin/csh"):
         os.environ.update({"HOME": str(home), "SHELL": shell, "LF_QA_EDA": marker,
                            "LD_LIBRARY_PATH": "/tools/qa-private-lib:" + marker,
                            "LM_LICENSE_FILE": "27000@qa-" + marker, "TMPDIR": str(scratch)})
-        instance.launch()
+        instance.launch(wait=wait)
     finally:
         os.environ.clear()
         os.environ.update(saved)
@@ -67,7 +68,7 @@ def run(binary, output):
         for name in ("a", "b"):
             root = base / name
             root.mkdir()
-            home = base / ("home-" + name)
+            home = base / ("home-" + name + "-" + "deep-" * 24)
             home.mkdir()
             (home / ".cshrc").write_text("setenv LF_QA_RC rc-" + name + "\n")
             (home / "eda-settings.csh").write_text("setenv LF_QA_LOGIN login-" + name + "\n")
@@ -121,15 +122,14 @@ def run(binary, output):
         instance = instances[0]
         instance.shutdown()
         (homes[0] / ".bash_profile").write_text("sleep 60\n")
-        launch(instance, homes[0], "private-a", shell="/bin/bash")
-        instance.request("/api/v1/tasks", {"name": "probe-crash", "working_directory": str(instance.root),
-                                          "command": ["/usr/bin/true"]})
+        launch(instance, homes[0], "private-a", shell="/bin/bash", wait=False)
         parent = instance.state / "runtime/environment"
         until(lambda: bool(list(parent.glob("probe-*/ready"))), 10)
         abandoned = list(parent.glob("probe-*"))
         probe_ready = json.loads(next(parent.glob("probe-*/ready")).read_text())
-        assert os.getpgid(probe_ready["owner"]) != os.getpgid(instance.pid)
-        os.kill(instance.pid, signal.SIGKILL)
+        controller_pid = int(abandoned[0].name.split("-")[2])
+        assert os.getpgid(probe_ready["owner"]) != os.getpgid(controller_pid)
+        os.kill(controller_pid, signal.SIGKILL)
         instance.process.wait(timeout=5)
         time.sleep(12)  # owner deadline completes before reclamation is measured
         (homes[0] / ".bash_profile").write_text("export LF_QA_LOGIN=login-a\n")
@@ -142,11 +142,19 @@ def run(binary, output):
         instance.shutdown()
         (homes[0] / ".bash_profile").write_text("exit 0\n")
         launch(instance, homes[0], "private-a", shell="/bin/bash")
-        key = instance.request("/api/v1/tasks", {"name": "empty-login", "working_directory": str(instance.root),
-                               "command": ["/usr/bin/touch", "must-not-run"]})["task_id"]
-        until(lambda: instance.request("/api/v1/tasks/" + key)["state"] == "failed", 20)
+        status = instance.request("/api/v1/system/status")
+        assert "login probe did not return a complete environment frame" in status["task_environment_error"]
+        before = instance.request("/api/v1/tasks")["items"]
+        try:
+            instance.request("/api/v1/tasks", {"name": "empty-login", "working_directory": str(instance.root),
+                             "command": ["/usr/bin/touch", "must-not-run"]})
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 503
+        else:
+            raise AssertionError("invalid login environment accepted a new task")
+        assert instance.request("/api/v1/tasks")["items"] == before
         assert not (instance.root / "must-not-run").exists()
-        assert "login environment preparation failed" in (instance.state / "logs" / key / "output.log").read_text()
+        assert "Task login environment unavailable at startup" in max(instance.root.glob("controller-*.log")).read_text()
         assert not list((instance.state / "runtime/environment").glob("probe-*"))
         assert sorted(manager_environment()) == baseline_manager
         for instance in instances:

@@ -137,6 +137,10 @@ async def read_environment_capture(stream: asyncio.StreamReader) -> bytes:
     return b"".join(chunks)
 
 
+class TaskEnvironmentError(RuntimeError):
+    pass
+
+
 class TaskEnvironment:
     """One bounded login-environment resolution shared by an executor instance."""
 
@@ -145,18 +149,22 @@ class TaskEnvironment:
         self._environment: dict[str, str] | None = None
         self._error: str | None = None
 
+    @property
+    def error(self) -> str | None:
+        return self._error
+
     async def get(self, state_root: Path) -> dict[str, str]:
         async with self._lock:
             if self._error is not None:
-                raise RuntimeError(self._error)
+                raise TaskEnvironmentError(self._error)
             if self._environment is None:
-                base = controller_environment()
                 started = time.monotonic()
                 try:
+                    base = controller_environment()
                     self._environment = await self._resolve(base, state_root) if sys.platform == "linux" else base
                 except Exception as exc:
-                    self._error = f"login environment preparation failed: {exc}; review login configuration and restart LocalFlow"
-                    raise RuntimeError(self._error) from exc
+                    self._error = f"login environment preparation failed: {exc}"
+                    raise TaskEnvironmentError(self._error) from exc
                 logger.info("task environment prepared variables=%s elapsed_seconds=%.3f", len(self._environment), time.monotonic() - started)
             return dict(self._environment)
 

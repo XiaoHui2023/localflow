@@ -209,7 +209,7 @@ async def test_failed_empty_or_hung_login_is_bounded_and_not_cached_as_success(t
         pid = int((home / "probe-child.pid").read_text())
         assert not Path(f"/proc/{pid}").exists()
     (home / ".bash_profile").write_text("export LF_QA_LOGIN=repaired\n")
-    with pytest.raises(RuntimeError, match="restart LocalFlow"):
+    with pytest.raises(RuntimeError, match="login environment preparation failed"):
         await owner.get(tmp_path / "state")
     assert (await TaskEnvironment().get(tmp_path / "new-state"))["LF_QA_LOGIN"] == "repaired"
 
@@ -219,7 +219,7 @@ async def test_login_environment_is_private_bounded_and_preserves_unusual_values
     from localflow import task_environment
     from localflow.task_environment import TaskEnvironment
 
-    home = tmp_path / "home with spaces"
+    home = tmp_path / ("home with spaces " + "x" * 120)
     home.mkdir()
     (home / ".bash_profile").write_text("export LF_QA_LOGIN='first line\nsecond=行 with spaces'\necho startup-noise\n")
     monkeypatch.setenv("SHELL", "/bin/bash")

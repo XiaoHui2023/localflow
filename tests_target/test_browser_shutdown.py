@@ -61,6 +61,7 @@ def test_real_edge_page_does_not_hold_controller_shutdown(tmp_path: Path) -> Non
             **os.environ,
             "LOCALFLOW_QA_URL": url,
             "LOCALFLOW_QA_ROOT": str(workspace),
+            "LOCALFLOW_QA_PYTHON": sys.executable,
         }
         browser = subprocess.run(
             [npx, "playwright", "test", "--project=edge-live-shutdown"],

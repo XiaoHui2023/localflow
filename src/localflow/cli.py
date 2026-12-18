@@ -91,6 +91,14 @@ def _disable_uvicorn_signal_capture(server: uvicorn.Server) -> None:
     server.capture_signals = nullcontext
 
 
+class LocalFlowServer(uvicorn.Server):
+    async def shutdown(self, sockets=None) -> None:
+        # Signals and the startup probe enter through Uvicorn, without an
+        # HTTP response to wake LocalFlow's application-owned streams.
+        self.config.app.state.begin_shutdown()
+        await super().shutdown(sockets=sockets)
+
+
 def _serve(paths: LocalFlowPaths) -> None:
     config_root, state_root = paths.config_root, paths.state_root
     initialize_state_root(state_root)
@@ -141,7 +149,7 @@ def _serve(paths: LocalFlowPaths) -> None:
         timeout_graceful_shutdown=10,
         log_config=None,
     )
-    server = uvicorn.Server(config)
+    server = LocalFlowServer(config)
     if os.name != "nt":
         # Ctrl+C, terminal closure and ordinary service-manager TERM must not
         # accidentally abandon a long-running task fleet.  SIGUSR1 is the

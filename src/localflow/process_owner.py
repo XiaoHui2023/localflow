@@ -95,11 +95,16 @@ def own(command: list[str], directory: Path) -> int:
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
         raise OSError(ctypes.get_errno(), "cannot establish task-family ownership")
-    control = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    control_path = control_socket_path(directory, "owner")
-    control.bind(str(control_path))
-    os.chmod(control_path, 0o600)
-    control.settimeout(0.05)
+    # A login probe is controlled by its supervising process and its own
+    # deadline. Only interactive task families need a filesystem socket.
+    control = None
+    control_path = None
+    if not launch.get("input_path"):
+        control = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        control_path = control_socket_path(directory, "owner")
+        control.bind(str(control_path))
+        os.chmod(control_path, 0o600)
+        control.settimeout(0.05)
     environment = launch["environment"]
     try:
         with open(launch["input_path"], "rb") if launch.get("input_path") else nullcontext(None) as input_stream:
@@ -112,8 +117,9 @@ def own(command: list[str], directory: Path) -> int:
             (directory / "ready.tmp").write_text(json.dumps({"error": str(exc)}))
             (directory / "ready.tmp").replace(directory / "ready")
         finally:
-            control.close()
-            control_path.unlink(missing_ok=True)
+            if control is not None and control_path is not None:
+                control.close()
+                control_path.unlink(missing_ok=True)
         return 127
     deadline = time.monotonic() + float(launch["timeout_seconds"]) if launch.get("timeout_seconds") else None
     timed_out = False
@@ -147,12 +153,15 @@ def own(command: list[str], directory: Path) -> int:
             except ChildProcessError:
                 drained = True
                 break
-            try:
-                message = control.recv(32)
-                requested = {b"sigint": signal.SIGINT, b"sigterm": signal.SIGTERM,
-                             b"sigkill": signal.SIGKILL}.get(message, requested)
-            except TimeoutError:
-                pass
+            if control is None:
+                time.sleep(0.05)
+            else:
+                try:
+                    message = control.recv(32)
+                    requested = {b"sigint": signal.SIGINT, b"sigterm": signal.SIGTERM,
+                                 b"sigkill": signal.SIGKILL}.get(message, requested)
+                except TimeoutError:
+                    pass
             if requested:
                 force = force or requested == signal.SIGKILL
                 _signal_family(requested)
@@ -172,8 +181,9 @@ def own(command: list[str], directory: Path) -> int:
                 except ChildProcessError:
                     break
                 time.sleep(0.02)
-        control.close()
-        control_path.unlink(missing_ok=True)
+        if control is not None and control_path is not None:
+            control.close()
+            control_path.unlink(missing_ok=True)
     code = 124 if timed_out else (status if status is not None else 127)
     if code < 0:
         if -code != signal.SIGKILL:
